@@ -24,7 +24,8 @@ def test_perfiles_heredan_valores_comunes():
     assert ligero.carga["resolucion_max"] == 768          # viene de "comun"
     assert ligero.profundidad["backend"] == "depth-anything-3"
     assert ligero.segmentacion["backend"] == "birefnet"
-    assert ligero.animacion["backend"] == "parallax"
+    assert ligero.animacion["backend"] == "procedural"
+    assert ligero.animacion["personaje"]["respirar"] > 0     # viene de "comun"
     assert "TI2V-5B" in cargar_config("medio").animacion["modelo"]
     assert "A14B" in cargar_config("alto").animacion["modelo"]
 
@@ -170,7 +171,10 @@ def test_texto_a_vistas_y_texturas_sin_descargar_modelos(tmp_path, monkeypatch):
             assert np.asarray(img)[..., 3].min() == 0      # el fondo es transparente
     import json
     datos = json.loads((carpeta / "atlas.json").read_text(encoding="utf-8"))
-    assert set(datos["regiones"]) == {f"vista_{v}" for v in ctx.vistas}
+    assert {k for k in datos["regiones"] if k.startswith("vista_")} == {f"vista_{v}" for v in ctx.vistas}
+    assert "frente_cabeza" in datos["regiones"]               # partes por proporciones
+    assert (carpeta / "atlas_normales.png").exists()
+    assert set(json.loads((carpeta / "esqueleto.json").read_text(encoding="utf-8"))) == set(ctx.vistas)
     assert (carpeta / "hoja.png").exists()
     assert (tmp_path / "anim.gif").exists()                  # y se animó la vista frontal
 
@@ -180,3 +184,111 @@ def test_foto_normal_no_se_corta_como_hoja(imagen, tmp_path):
         "vistas": {"backend": "hoja"}, "exportacion": {"carpeta": str(tmp_path)}})
     ctx = Pipeline(config, animar=False).ejecutar(imagen)
     assert list(ctx.vistas) == ["frente"]
+
+
+# ---------------------------------------------------------------- procedural
+
+from animation_pipeline.procedural import (  # noqa: E402
+    distancia_al_borde, igualar_color, inflar, mapa_de_normales, partes_por_proporciones,
+    rellenar_bordes)
+from animation_pipeline.stages.animacion_procedural import Deformador  # noqa: E402
+
+
+def _silueta_humanoide(alto=200, ancho=150):
+    """Silueta de frente: cabeza, cuello, tronco, brazos separados y dos piernas."""
+    m = np.zeros((alto, ancho), dtype=bool)
+    yy, xx = np.mgrid[0:alto, 0:ancho]
+    m |= (xx - 75) ** 2 + (yy - 22) ** 2 < 14 ** 2      # cabeza
+    m[34:42, 70:80] = True                                # cuello
+    m[42:110, 50:100] = True                              # tronco
+    m[45:115, 36:46] = True                               # brazo izq.
+    m[45:115, 104:114] = True                             # brazo der.
+    m[45:52, 46:50] = m[45:52, 100:104] = True            # hombros
+    m[110:190, 52:73] = m[110:190, 77:98] = True          # piernas
+    return m
+
+
+def test_distancia_al_borde_aproxima_euclidea():
+    m = np.zeros((41, 41), dtype=bool)
+    m[5:36, 5:36] = True
+    d = distancia_al_borde(m)
+    assert d[20, 20] == pytest.approx(16, abs=1)          # centro de un cuadrado de 31
+    assert d[5, 20] == 1 and d[0, 0] == 0
+
+
+def test_inflar_es_maximo_en_lo_grueso_y_cero_fuera():
+    m = _silueta_humanoide()
+    r = inflar(m)
+    assert r.max() == pytest.approx(1.0) and r[~m].max() == 0
+    assert r[75, 75] > r[80, 41]                          # el tronco sobresale más que el brazo
+    assert r[80, 41] > 0
+
+
+def test_partes_por_proporciones_encuentra_cuello_y_entrepierna():
+    m = _silueta_humanoide()
+    e = partes_por_proporciones(m)
+    assert 32 <= e.cuello[1] <= 44
+    assert 108 <= e.cadera[1] <= 112
+    p = e.partes
+    assert p["cabeza"][22, 75] and p["torso"][75, 75]
+    assert p["brazos"][80, 41] and p["brazos"][80, 108]
+    assert p["piernas"][150, 60] and p["pies"][188, 60]
+    cubierto = np.any(np.stack(list(p.values())), axis=0)
+    assert (m & ~cubierto).sum() == 0                     # todo el sujeto queda asignado
+    assert partes_por_proporciones(np.zeros((10, 10))) is None
+
+
+def test_mapa_de_normales_plano_apunta_a_la_camara():
+    n = mapa_de_normales(np.zeros((8, 8), np.float32))
+    assert np.all(n == [128, 128, 255])
+
+
+def test_rellenar_bordes_no_toca_lo_opaco():
+    rgba = np.zeros((20, 20, 4), dtype=np.uint8)
+    rgba[5:15, 5:15] = (200, 50, 10, 255)
+    out = rellenar_bordes(rgba, 3)
+    assert np.array_equal(out[..., 3], rgba[..., 3])
+    assert tuple(out[3, 10, :3]) == (200, 50, 10)         # 2 px fuera: color extendido
+    assert tuple(out[0, 0, :3]) == (0, 0, 0)              # lejos: sin tocar
+
+
+def test_igualar_color_acerca_la_media():
+    ref = np.full((10, 10, 3), 100, np.uint8)
+    img = np.full((10, 10, 3), 160, np.uint8)
+    assert igualar_color(img, ref, 1.0)[0, 0, 0] == 100
+    assert igualar_color(img, ref, 0.5)[0, 0, 0] == 130
+
+
+def test_deformador_fija_los_pies_y_vuelve_al_inicio():
+    m = _silueta_humanoide()
+    deformador = Deformador(partes_por_proporciones(m), m.shape, {"rebote": 0.0})
+    dx, dy = deformador.campo(0.25)
+    assert np.abs(dx[:30]).max() > 1                      # la cabeza se mueve
+    assert np.abs(dx[188, 52:98]).max() < 0.5             # los pies no
+    dx0, dy0 = deformador.campo(0.0)
+    dx1, dy1 = deformador.campo(1.0)
+    assert np.allclose(dx0, dx1, atol=1e-3) and np.allclose(dy0, dy1, atol=1e-3)
+
+
+def test_animacion_procedural_sin_personaje_es_el_parallax(tmp_path):
+    img = np.full((80, 60, 3), 240, np.uint8)
+    img[20:70, 20:40] = (30, 60, 200)
+    ruta = tmp_path / "f.png"
+    Image.fromarray(img).save(ruta)
+    quieto = {k: 0.0 for k in ("respirar", "balanceo", "rebote", "cabeza", "brazos")}
+    base = cargar_config("sin_ia").con_cambios({"texturas": {"activo": False},
+                                                "animacion": {"personaje": quieto}})
+    proc = Pipeline(base).ejecutar(ruta, tmp_path / "a.gif")
+    par = Pipeline(base.con_cambios({"animacion": {"backend": "parallax"}})).ejecutar(ruta, tmp_path / "b.gif")
+    for a, b in zip(proc.fotogramas, par.fotogramas):
+        assert np.abs(a.astype(int) - b).max() <= 1
+
+
+def test_profundidad_inflada_pone_el_sujeto_delante(tmp_path):
+    img = np.full((80, 60, 3), 240, np.uint8)
+    img[20:70, 20:40] = (30, 60, 200)
+    ruta = tmp_path / "f.png"
+    Image.fromarray(img).save(ruta)
+    ctx = Pipeline(cargar_config("sin_ia"), animar=True).ejecutar(ruta, tmp_path / "a.gif")
+    assert ctx.profundidad[45, 30] > ctx.profundidad[45, 5] + 0.3
+    assert ctx.mascara[45, 30] > 0.9 and ctx.mascara[45, 5] < 0.1

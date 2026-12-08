@@ -14,11 +14,17 @@ hardware: **ligero**, **medio** y **alto**.
 
 ```
 texto ──► generación ──► vistas ──► texturas ──► profundidad ──► segmentación ──► animación ──► exportación
-          Z-Image Turbo  hoja o     BiRefNet +    Depth           BiRefNet         parallax 2.5D   .gif / .mp4
-                         Qwen-Image Grounding     Anything 3                       o Wan 2.2
+          Z-Image Turbo  hoja o     BiRefNet +    Depth           BiRefNet         procedural      .gif / .mp4
+                         Qwen-Image Grounding     Anything 3      + inflado        (personaje +
+                         -Edit      DINO + SAM 2.1                                 cámara) o Wan 2.2
                          -Edit      DINO + SAM 2.1
 imagen ──────────────────┘ (si ya tienes la imagen, se salta la generación)
 ```
+
+Las partes que no necesitan IA se resuelven de forma **procedural** (ver
+[Partes procedurales](#partes-procedurales-sin-ia)): corte de la hoja,
+relieve y normales, partes del cuerpo por proporciones, atlas y la animación
+del nivel ligero.
 
 Todos los modelos que usan los perfiles por defecto tienen licencia **Apache 2.0
 o MIT**, que permite uso comercial.
@@ -136,6 +142,20 @@ volumen.
 conserva la imagen original sin inventar nada. Sirve para validar la etapa de
 profundidad antes de pasar a los modelos de vídeo.
 
+### Animación procedural: personaje y cámara del nivel ligero
+
+**Qué hace.** Añade al parallax movimiento del propio personaje, sin IA:
+respira (se estira desde los pies y ensancha el tronco), se balancea desde los
+tobillos, gira un poco la cabeza alrededor del cuello y balancea los brazos
+alrededor de los hombros. Los puntos de giro salen de las partes por
+proporciones (ver abajo). Todo son funciones periódicas, así que el vídeo
+hace un bucle perfecto. Se ajusta en `animacion.personaje`; con todo a 0 es
+el parallax de siempre.
+
+**Por qué.** Da vida al personaje en segundos y en cualquier laptop, sin
+inventar píxeles nuevos. Funciona mejor con personajes de pie y de frente; en
+poses raras el esqueleto por proporciones puede equivocarse.
+
 ### Wan 2.2: animación de los niveles medio y alto
 
 **Qué hace.** Genera un vídeo nuevo de unos 5 segundos a partir de la imagen,
@@ -156,16 +176,40 @@ del Sur.
 El 14B tiene dos "expertos": uno da la forma general del vídeo y otro los
 detalles. Sin cuantizar no cabe en una laptop; con archivos GGUF Q4 o Q5 sí.
 
+## Partes procedurales (sin IA)
+
+Todo esto es NumPy puro (`src/animation_pipeline/procedural.py`), da siempre
+el mismo resultado y tarda milisegundos o pocos segundos.
+
+| Paso                       | Dónde                                   | Qué hace |
+|----------------------------|-----------------------------------------|----------|
+| Corte de la hoja de vistas | `vistas.backend: hoja`                  | Separa las vistas buscando columnas de fondo entre ellas |
+| Recorte por color          | `texturas.recorte: color`, `segmentacion.backend: color` | Sujeto = lo que se aleja del color de las esquinas (fondo liso) |
+| Inflado de la silueta      | `profundidad.backend: inflado`, `segmentacion.inflado` | Convierte la silueta en un relieve redondeado: sirve como profundidad sin IA, o abomba al personaje en la profundidad de Depth Anything, que suele dejarlo plano |
+| Partes por proporciones    | `texturas.partes_backend: proporciones` | Cabeza, torso, brazos, piernas y pies a partir del perfil de anchos de la silueta (cuello = fila más estrecha arriba; entrepierna = donde se vacía la columna central) |
+| Esqueleto                  | `texturas/esqueleto.json`               | Cuello, hombros y cadera de cada vista, para animar por recortes |
+| Mapas de normales          | `texturas.normales`                     | Normales de cada recorte calculadas desde su relieve, con su propio atlas |
+| Relleno de bordes          | `texturas.relleno_bordes`               | Extiende el color de cada recorte al fondo transparente (edge padding) para evitar costuras |
+| Igualar color              | `texturas.igualar_color`                | Acerca el color de cada vista al de la frontal; útil con Qwen-Image-Edit, que puede variar el tono |
+| Atlas                      | `texturas.ancho_atlas`                  | Empaqueta todos los recortes en filas |
+| Animación procedural       | `animacion.backend: procedural`         | Personaje (respirar, balanceo, cabeza, brazos, rebote) + cámara parallax, en bucle |
+
+Limitaciones: las partes por proporciones y el esqueleto suponen una figura
+humanoide de pie; con animales u objetos usa `grounded-sam2`. El recorte por
+color necesita fondo liso. El relieve es una aproximación: no sabe que una
+nariz sobresale, solo que el centro de cada zona es más grueso que el borde.
+
 ## Niveles de configuración
 
 | Etapa              | `ligero`                         | `medio`                                 | `alto`                                     | `sin_ia`        |
 |--------------------|----------------------------------|-----------------------------------------|--------------------------------------------|-----------------|
 | Texto → imagen     | Z-Image Turbo, hoja con 4 vistas | Z-Image Turbo, vista frontal            | Z-Image Turbo, vista frontal               | —               |
 | Vistas             | Corte de la hoja                 | Qwen-Image-Edit-2511 + LoRA de ángulos  | Qwen-Image-Edit-2511 + LoRA de ángulos     | —               |
-| Partes (texturas)  | Grounding DINO tiny + SAM 2.1 tiny | Grounding DINO tiny + SAM 2.1 tiny    | Grounding DINO base + SAM 2.1 large        | —               |
-| Profundidad        | DA3-BASE                         | DA3MONO-LARGE                           | DA3MONO-LARGE                              | gradiente       |
-| Segmentación       | BiRefNet                         | —                                       | —                                          | umbral          |
-| Animación          | Parallax 2.5D                    | Wan 2.2 TI2V-5B                         | Wan 2.2 I2V-A14B GGUF                      | Parallax 2.5D   |
+| Partes (texturas)  | Grounding DINO tiny + SAM 2.1 tiny | Grounding DINO tiny + SAM 2.1 tiny    | Grounding DINO base + SAM 2.1 large        | proporciones    |
+| Normales, bordes   | procedural                       | procedural + color igualado             | procedural + color igualado                | procedural      |
+| Profundidad        | DA3-BASE + inflado 0.3           | DA3MONO-LARGE                           | DA3MONO-LARGE                              | inflado         |
+| Segmentación       | BiRefNet                         | —                                       | —                                          | color           |
+| Animación          | Procedural (personaje + cámara)  | Wan 2.2 TI2V-5B                         | Wan 2.2 I2V-A14B GGUF                      | Procedural      |
 | VRAM / RAM         | 8 GB / 16–32 GB                  | 8–12 GB / 32 GB                         | 12–16 GB / 32–64 GB                        | —               |
 | Tiempo aproximado  | 1–3 min                          | 15–30 min                               | 20–40 min                                  | segundos        |
 
@@ -261,8 +305,11 @@ salidas/a_knight_in_silver_armor_with_a_red_cape/texturas/
 ├── hoja.png                 Hoja de personaje original (nivel ligero)
 ├── vistas/frente.png ...    Cada vista recortada, fondo transparente
 ├── partes/frente_cabeza.png ...   Cada parte de cada vista
+├── normales/frente.png ...  Mapa de normales de cada vista
 ├── atlas.png                Todas las piezas en una sola textura
-└── atlas.json               Posición y tamaño de cada pieza en el atlas
+├── atlas_normales.png       Normales con la misma distribución que atlas.png
+├── atlas.json               Posición y tamaño de cada pieza en el atlas
+└── esqueleto.json           Cuello, hombros y cadera de cada vista
 ```
 
 Si ya tienes una hoja con varias vistas en fila, pásala como imagen con
@@ -296,16 +343,22 @@ cambia. Puedes usar tu propio archivo con `--config mi_config.yaml`.
 | `generacion.gguf`, `descarga_cpu` | Reducir VRAM de Z-Image Turbo                                 |
 | `vistas.backend`               | `hoja`, `qwen-edit` o `ninguno`                                  |
 | `texturas.recorte`             | `birefnet` o `color` (fondo liso, sin modelo)                    |
-| `texturas.partes_backend`      | `grounded-sam2`, `sam3` o `ninguno`                              |
+| `texturas.partes_backend`      | `grounded-sam2`, `sam3`, `proporciones` (sin IA) o `ninguno`     |
+| `texturas.normales`, `fuerza_normales` | Mapas de normales procedurales y su relieve (1 = sección redonda) |
+| `texturas.relleno_bordes`      | Píxeles de color extendido alrededor de cada recorte en el atlas |
+| `texturas.igualar_color`       | 0 a 1: acerca el color de cada vista al de la frontal            |
 | `texturas.partes`              | Nombre del archivo y texto que se busca para cada parte          |
 | `carga.resolucion_max`         | Lado mayor de la imagen de trabajo, en píxeles                   |
-| `profundidad.backend`          | `depth-anything-3`, `depth-anything-v2` o `gradiente`            |
+| `profundidad.backend`          | `depth-anything-3`, `depth-anything-v2`, `inflado` o `gradiente` |
 | `profundidad.modelo`           | Modelo de Hugging Face o carpeta local                           |
 | `profundidad.suavizado`        | Desenfoque del mapa; reduce artefactos en los bordes             |
-| `segmentacion.backend`         | `birefnet`, `umbral` o `ninguno`                                 |
-| `animacion.backend`            | `parallax` o `wan2.2`                                            |
-| `animacion.movimiento`         | Parallax: `circulo`, `horizontal` o `zoom`                       |
-| `animacion.intensidad`         | Parallax: desplazamiento máximo, como fracción del ancho         |
+| `segmentacion.backend`         | `birefnet`, `umbral`, `color` (sin IA) o `ninguno`               |
+| `segmentacion.inflado`         | 0 a 1: abomba al sujeto en la profundidad según su silueta       |
+| `animacion.backend`            | `parallax`, `procedural` o `wan2.2`                              |
+| `animacion.movimiento`         | Parallax y procedural: cámara en `circulo`, `horizontal` o `zoom` |
+| `animacion.intensidad`         | Parallax y procedural: desplazamiento máximo de la cámara (0 = fija) |
+| `animacion.personaje`          | Procedural: amplitud de `respirar`, `balanceo`, `rebote`, `cabeza` y `brazos` |
+| `animacion.ciclos`             | Procedural: repeticiones del ciclo dentro de la duración         |
 | `animacion.prompt`             | Wan 2.2: descripción del movimiento                              |
 | `animacion.area_max`           | Wan 2.2: píxeles por fotograma (399360 = 480p, 901120 = 720p)    |
 | `animacion.pasos`, `guia`      | Wan 2.2: pasos de difusión y fuerza del prompt                   |
@@ -322,16 +375,18 @@ src/animation_pipeline/
 ├── config.py                     Lectura del YAML y fusión de perfiles
 ├── dispositivo.py                Detección de CPU / CUDA / MPS
 ├── pipeline.py                   Orquestador de etapas
+├── procedural.py                 Algoritmos sin IA: inflado, partes, normales, bordes, color
 └── stages/
     ├── base.py                   Contexto compartido y clase Etapa
     ├── _difusores.py                Carga común de modelos de diffusers (GGUF, descarga a CPU)
     ├── generacion.py             0. Texto → imagen con Z-Image Turbo
     ├── carga.py                  1. Carga y redimensiona la imagen
     ├── vistas.py                 2. Corte de hoja / Qwen-Image-Edit
-    ├── texturas.py               3. Recortes, partes y atlas
-    ├── profundidad.py            4. Depth Anything 3 / V2 / gradiente
-    ├── segmentacion.py           5. BiRefNet / umbral
+    ├── texturas.py               3. Recortes, partes, normales y atlas
+    ├── profundidad.py            4. Depth Anything 3 / V2 / inflado / gradiente
+    ├── segmentacion.py           5. BiRefNet / umbral / color (+ inflado)
     ├── animacion.py              6. Parallax 2.5D y selección de backend
+    ├── animacion_procedural.py      Backend procedural: personaje + cámara
     ├── animacion_wan.py             Backend Wan 2.2 (diffusers)
     └── exportacion.py            7. Guarda GIF o MP4
 tests/                            Pruebas con pytest (no necesitan IA)
@@ -379,6 +434,8 @@ pytest
 
 ## Próximos pasos
 
+- Animación por recortes con el `esqueleto.json` (cada parte del atlas como
+  hueso), exportable a Spine o a un motor de juego.
 - Proyectar las vistas sobre un modelo 3D (UV) para obtener texturas listas
   para un motor de juego; hoy el atlas es 2D, con cada pieza recortada.
 - Guiar Wan 2.2 con el mapa de profundidad (Wan 2.2 Fun Control 14B), para que

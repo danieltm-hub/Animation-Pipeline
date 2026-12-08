@@ -24,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-c", "--config", help="Archivo YAML de configuración alternativo")
     parser.add_argument("--dispositivo", choices=["auto", "cpu", "cuda", "mps"])
     parser.add_argument("--movimiento", choices=["circulo", "horizontal", "zoom"],
-                        help="Movimiento de cámara (solo nivel ligero / parallax)")
+                        help="Movimiento de cámara (parallax y procedural)")
     parser.add_argument("--prompt", help="Descripción del movimiento deseado (niveles medio y alto, Wan 2.2)")
     parser.add_argument("--semilla", type=int, help="Semilla para resultados repetibles (generación, vistas y Wan 2.2)")
     parser.add_argument("--guardar-profundidad", action="store_true",
