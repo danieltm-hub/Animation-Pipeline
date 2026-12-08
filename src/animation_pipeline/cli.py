@@ -20,7 +20,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-o", "--salida", help="Ruta del archivo de salida (.gif o .mp4)")
     parser.add_argument("-c", "--config", help="Archivo YAML de configuración alternativo")
     parser.add_argument("--dispositivo", choices=["auto", "cpu", "cuda", "mps"])
-    parser.add_argument("--movimiento", choices=["circulo", "horizontal", "zoom"])
+    parser.add_argument("--movimiento", choices=["circulo", "horizontal", "zoom"],
+                        help="Movimiento de cámara (solo nivel ligero / parallax)")
+    parser.add_argument("--prompt", help="Descripción del movimiento deseado (niveles medio y alto, Wan 2.2)")
+    parser.add_argument("--semilla", type=int, help="Semilla para resultados repetibles con Wan 2.2")
     parser.add_argument("--guardar-profundidad", action="store_true",
                         help="Guarda también el mapa de profundidad como PNG")
     parser.add_argument("--listar-perfiles", action="store_true")
@@ -40,8 +43,10 @@ def main(argv: list[str] | None = None) -> int:
     cambios: dict = {}
     if args.dispositivo:
         cambios["dispositivo"] = args.dispositivo
-    if args.movimiento:
-        cambios["animacion"] = {"movimiento": args.movimiento}
+    animacion = {k: v for k, v in (("movimiento", args.movimiento), ("prompt", args.prompt),
+                                   ("semilla", args.semilla)) if v is not None}
+    if animacion:
+        cambios["animacion"] = animacion
     if args.guardar_profundidad:
         cambios["exportacion"] = {"guardar_profundidad": True}
     if cambios:

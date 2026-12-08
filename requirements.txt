@@ -1,12 +1,28 @@
-# Núcleo (obligatorio)
+# Equivale a: pip install -e ".[ia,da3,wan,video]"
+# Para instalar solo una parte, usa los extras de pyproject.toml.
+
+# Núcleo
 numpy>=1.24
 pillow>=10.0
 pyyaml>=6.0
 
-# Modelos de IA para profundidad (recomendado)
+# IA base: PyTorch, BiRefNet y Depth Anything V2 Small
 torch>=2.2
+torchvision
 transformers>=4.45
+timm
+kornia
+einops
 
-# Exportar a MP4 (opcional, sin esto se exporta GIF)
+# Depth Anything 3
+depth-anything-3 @ git+https://github.com/ByteDance-Seed/Depth-Anything-3.git
+
+# Wan 2.2 (niveles medio y alto)
+diffusers>=0.35
+accelerate
+gguf
+ftfy
+
+# Exportar a MP4
 imageio>=2.34
 imageio-ffmpeg>=0.5

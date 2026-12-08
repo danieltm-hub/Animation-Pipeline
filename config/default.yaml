@@ -1,76 +1,101 @@
-# Configuración del pipeline imagen -> profundidad -> animación.
+# Configuración del pipeline imagen -> profundidad -> segmentación -> animación.
 #
-# Cada perfil define cuánto "trabaja" el pipeline según el nivel de
-# profundidad deseado: el tamaño del modelo que estima la profundidad,
-# la resolución de trabajo y la intensidad del efecto 3D (parallax).
-# Elige uno con:  animation-pipeline foto.jpg --perfil equilibrado
+# Hay tres niveles de elaboración según el hardware: el ligero mueve capas de la
+# imagen original con un efecto 3D (parallax); el medio y el alto generan vídeo
+# nuevo con Wan 2.2. Todos los modelos por defecto tienen licencia Apache 2.0 o MIT.
+# Elige uno con:  animation-pipeline foto.jpg --perfil ligero
 
-perfil_por_defecto: equilibrado
+perfil_por_defecto: ligero
 
 # Valores comunes a todos los perfiles. Cada perfil puede sobrescribirlos.
 comun:
-  dispositivo: auto          # auto | cpu | cuda | mps
+  dispositivo: auto            # auto | cpu | cuda | mps
   carga:
-    resolucion_max: 768      # lado mayor en píxeles; la imagen se reduce si es más grande
+    resolucion_max: 768        # lado mayor en píxeles; la imagen se reduce si es más grande
   profundidad:
-    backend: depth-anything  # depth-anything | gradiente (sin IA, para pruebas)
-    modelo: depth-anything/Depth-Anything-V2-Base-hf
-    suavizado: 1             # radio del desenfoque del mapa de profundidad (0 = sin suavizar)
+    backend: depth-anything-3  # depth-anything-3 | depth-anything-v2 | gradiente (sin IA)
+    modelo: depth-anything/DA3-BASE
+    resolucion_proceso: 504    # resolución a la que trabaja el modelo
+    suavizado: 1               # desenfoque del mapa (0 = sin suavizar)
+  segmentacion:
+    backend: ninguno           # birefnet | umbral | ninguno
+    modelo: ZhengPeng7/BiRefNet
+    resolucion: 1024
+    percentil: 0.7             # solo "umbral": fracción de píxeles que se consideran fondo
   animacion:
-    movimiento: circulo      # circulo | horizontal | zoom
-    intensidad: 0.04         # desplazamiento máximo como fracción del ancho
+    backend: parallax          # parallax | wan2.2
+    # Opciones de parallax
+    movimiento: circulo        # circulo | horizontal | zoom
+    intensidad: 0.04           # desplazamiento máximo como fracción del ancho
     fps: 24
     duracion_s: 4.0
   exportacion:
-    formato: gif             # gif | mp4 (mp4 requiere el extra "video")
+    formato: gif               # gif | mp4 (mp4 requiere el extra "video")
     carpeta: salidas
+    guardar_profundidad: false
 
 perfiles:
-  # Laptop sin GPU o con poca memoria: modelo pequeño y resolución baja.
-  rapido:
-    carga:
-      resolucion_max: 512
+  # Nivel ligero (GPU de 8 GB o menos, también CPU o Mac): parallax 2.5D en segundos.
+  # ~4 GB de VRAM, 16 GB de RAM.
+  ligero:
     profundidad:
-      modelo: depth-anything/Depth-Anything-V2-Small-hf
-      suavizado: 2
+      modelo: depth-anything/DA3-BASE      # DA3-SMALL si va justo de memoria
+    segmentacion:
+      backend: birefnet                    # "umbral" si no quieres otro modelo
     animacion:
-      intensidad: 0.03
-      fps: 12
-      duracion_s: 3.0
-
-  # Punto medio: GPU con ~4 GB de VRAM o Apple Silicon.
-  equilibrado:
-    carga:
-      resolucion_max: 768
-    profundidad:
-      modelo: depth-anything/Depth-Anything-V2-Base-hf
-      suavizado: 1
-    animacion:
+      backend: parallax
       intensidad: 0.04
       fps: 24
       duracion_s: 4.0
 
-  # Máximo detalle de profundidad: GPU con 8 GB de VRAM o más.
-  calidad:
-    carga:
-      resolucion_max: 1024
+  # Nivel medio (8-12 GB de VRAM, 32 GB de RAM): vídeo generado con Wan 2.2 5B.
+  medio:
     profundidad:
-      modelo: depth-anything/Depth-Anything-V2-Large-hf
-      suavizado: 0
+      modelo: depth-anything/DA3MONO-LARGE
     animacion:
-      intensidad: 0.05
-      fps: 30
+      backend: wan2.2
+      modelo: Wan-AI/Wan2.2-TI2V-5B-Diffusers
+      area_max: 399360          # 480 x 832; sube a 901120 (704 x 1280) para 720p
+      fps: 24
       duracion_s: 5.0
+      pasos: 40
+      guia: 5.0
+      descarga_cpu: modelo      # modelo | secuencial (menos VRAM, más lento) | ninguna
+      prompt: ""                # describe el movimiento; también con --prompt
     exportacion:
       formato: mp4
 
-  # Sin modelos de IA: profundidad sintética. Sirve para probar el pipeline.
+  # Nivel alto (12-16 GB de VRAM, 32-64 GB de RAM): Wan 2.2 14B cuantizado.
+  alto:
+    profundidad:
+      modelo: depth-anything/DA3MONO-LARGE
+    animacion:
+      backend: wan2.2
+      modelo: Wan-AI/Wan2.2-I2V-A14B-Diffusers
+      # Rutas locales a los GGUF Q4/Q5 de los dos expertos (alto y bajo ruido).
+      # Sin ellos se carga el modelo completo en bf16, que no cabe en 16 GB.
+      gguf_transformer: null
+      gguf_transformer_2: null
+      area_max: 399360          # 480p; 720p solo con 16 GB o más
+      fps: 16
+      duracion_s: 5.0
+      pasos: 40
+      guia: 3.5
+      descarga_cpu: modelo
+      prompt: ""
+    exportacion:
+      formato: mp4
+
+  # Sin modelos de IA: profundidad sintética y máscara por umbral. Para pruebas.
   sin_ia:
     carga:
       resolucion_max: 512
     profundidad:
       backend: gradiente
       modelo: null
+    segmentacion:
+      backend: umbral
     animacion:
+      backend: parallax
       fps: 12
       duracion_s: 2.0

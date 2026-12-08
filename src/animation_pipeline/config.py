@@ -31,6 +31,7 @@ class PipelineConfig:
     dispositivo: str = "auto"
     carga: dict[str, Any] = field(default_factory=dict)
     profundidad: dict[str, Any] = field(default_factory=dict)
+    segmentacion: dict[str, Any] = field(default_factory=dict)
     animacion: dict[str, Any] = field(default_factory=dict)
     exportacion: dict[str, Any] = field(default_factory=dict)
 
@@ -60,6 +61,7 @@ def cargar_config(perfil: str | None = None, ruta: str | Path | None = None) -> 
         dispositivo=resuelto.get("dispositivo", "auto"),
         carga=resuelto.get("carga", {}),
         profundidad=resuelto.get("profundidad", {}),
+        segmentacion=resuelto.get("segmentacion", {}),
         animacion=resuelto.get("animacion", {}),
         exportacion=resuelto.get("exportacion", {}),
     )

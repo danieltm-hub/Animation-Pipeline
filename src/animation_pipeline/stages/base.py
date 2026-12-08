@@ -19,6 +19,7 @@ class Contexto:
     dispositivo: str = "cpu"
     imagen: np.ndarray | None = None          # RGB uint8, forma (alto, ancho, 3)
     profundidad: np.ndarray | None = None     # float32 en [0, 1]; 1 = más cerca
+    mascara: np.ndarray | None = None         # float32 en [0, 1]; 1 = sujeto
     fotogramas: list[np.ndarray] = field(default_factory=list)
     tiempos: dict[str, float] = field(default_factory=dict)
     extra: dict[str, Any] = field(default_factory=dict)

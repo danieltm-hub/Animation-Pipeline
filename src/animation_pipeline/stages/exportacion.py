@@ -1,4 +1,4 @@
-"""Etapa 4: guardado de la animación (GIF o MP4)."""
+"""Etapa 5: guardado de la animación (GIF o MP4)."""
 
 from __future__ import annotations
 

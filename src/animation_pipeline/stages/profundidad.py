@@ -2,8 +2,11 @@
 
 Backends disponibles:
 
-* ``depth-anything``: Depth Anything V2 mediante ``transformers`` (necesita el
-  extra ``ia``). El tamaño del modelo lo decide el perfil.
+* ``depth-anything-3``: Depth Anything 3 (paquete ``depth_anything_3``, extra
+  ``da3``). Recomendado. Small, Base, Mono-Large y Metric-Large son Apache 2.0.
+* ``depth-anything-v2``: Depth Anything V2 mediante ``transformers`` (extra
+  ``ia``). Alternativa ligera de instalar; usa solo Small, que es Apache 2.0
+  (Base y Large son no comerciales).
 * ``gradiente``: profundidad sintética (arriba lejos, abajo cerca). No usa IA;
   sirve para probar el pipeline en cualquier máquina.
 
@@ -28,13 +31,42 @@ def _backend_gradiente(imagen: np.ndarray, opciones: dict, dispositivo: str) -> 
     return np.tile(np.linspace(0.0, 1.0, alto, dtype=np.float32)[:, None], (1, ancho))
 
 
-def _backend_depth_anything(imagen: np.ndarray, opciones: dict, dispositivo: str) -> np.ndarray:
+def _backend_depth_anything_3(imagen: np.ndarray, opciones: dict, dispositivo: str) -> np.ndarray:
+    try:
+        import torch
+        from depth_anything_3.api import DepthAnything3
+    except ImportError as e:
+        raise RuntimeError(
+            "El backend 'depth-anything-3' necesita el paquete depth_anything_3. "
+            "Instala con: pip install -e '.[ia,da3]'  (o usa el perfil 'sin_ia')."
+        ) from e
+
+    modelo = opciones.get("modelo") or "depth-anything/DA3-BASE"
+    clave = (modelo, dispositivo)
+    if clave not in _cache_modelos:
+        _cache_modelos[clave] = DepthAnything3.from_pretrained(modelo).to(device=torch.device(dispositivo))
+    red = _cache_modelos[clave]
+
+    pred = red.inference([imagen], process_res=int(opciones.get("resolucion_proceso", 504)))
+    distancia = np.asarray(pred.depth[0], dtype=np.float32)
+    # DA3 devuelve distancia (más grande = más lejos). La pasamos a cercanía.
+    cercania = 1.0 / np.maximum(distancia, 1e-6)
+    alto, ancho = imagen.shape[:2]
+    if cercania.shape != (alto, ancho):
+        cercania = np.asarray(
+            Image.fromarray(cercania).resize((ancho, alto), Image.Resampling.BICUBIC),
+            dtype=np.float32,
+        )
+    return cercania
+
+
+def _backend_depth_anything_v2(imagen: np.ndarray, opciones: dict, dispositivo: str) -> np.ndarray:
     try:
         import torch
         from transformers import pipeline as hf_pipeline
     except ImportError as e:
         raise RuntimeError(
-            "El backend 'depth-anything' necesita PyTorch y transformers. "
+            "El backend 'depth-anything-v2' necesita PyTorch y transformers. "
             "Instala con: pip install -e '.[ia]'  (o usa el perfil 'sin_ia')."
         ) from e
 
@@ -58,7 +90,8 @@ def _backend_depth_anything(imagen: np.ndarray, opciones: dict, dispositivo: str
 
 BACKENDS: dict[str, Callable[[np.ndarray, dict, str], np.ndarray]] = {
     "gradiente": _backend_gradiente,
-    "depth-anything": _backend_depth_anything,
+    "depth-anything-3": _backend_depth_anything_3,
+    "depth-anything-v2": _backend_depth_anything_v2,
 }
 
 
@@ -86,7 +119,7 @@ class EstimacionProfundidad(Etapa):
     def ejecutar(self, ctx: Contexto) -> None:
         if ctx.imagen is None:
             raise RuntimeError("La etapa de profundidad necesita una imagen cargada")
-        backend = self.opciones.get("backend", "depth-anything")
+        backend = self.opciones.get("backend", "depth-anything-3")
         if backend not in BACKENDS:
             raise ValueError(f"Backend de profundidad desconocido: {backend!r}. "
                              f"Disponibles: {', '.join(BACKENDS)}")

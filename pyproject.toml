@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "animation-pipeline"
 version = "0.1.0"
-description = "Pipeline local de imagen a animación usando estimación de profundidad con IA."
+description = "Pipeline local de imagen a animación con Depth Anything 3, BiRefNet y Wan 2.2."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
@@ -16,10 +16,25 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Modelos de IA para estimar profundidad (Depth Anything V2 vía transformers).
+# Base de IA: PyTorch, BiRefNet (segmentación) y Depth Anything V2 Small.
 ia = [
     "torch>=2.2",
+    "torchvision",
     "transformers>=4.45",
+    "timm",
+    "kornia",
+    "einops",
+]
+# Depth Anything 3 (no está en PyPI; se instala desde su repositorio).
+da3 = [
+    "depth-anything-3 @ git+https://github.com/ByteDance-Seed/Depth-Anything-3.git",
+]
+# Wan 2.2 para los niveles medio y alto.
+wan = [
+    "diffusers>=0.35",
+    "accelerate",
+    "gguf",
+    "ftfy",
 ]
 # Exportar a MP4 (sin esto solo se exporta GIF).
 video = [
