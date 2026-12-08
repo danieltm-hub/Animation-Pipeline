@@ -362,6 +362,12 @@ Todo corre en local; por defecto solo se puede abrir desde el propio equipo.
     el resultado por una imagen tuya (p. ej. un mapa de profundidad hecho a
     mano) y el resto del pipeline sigue desde ahí.
 
+- **Apariencia** (al final del panel lateral): tema de colores (Gradio, Suave,
+  Océano, Cítrico, Brasa, Cristal, Neón, Origen, Base, Monocromo) y modo
+  claro, oscuro o el del sistema. Se cambia al momento y el navegador lo
+  recuerda. `--tema Océano` fija el tema inicial. Para añadir un tema propio,
+  añádelo a `TEMAS` en `gui/temas.py`.
+
 Estados de las etapas: ○ pendiente, ✓ hecho, ↻ desactualizado (cambió una
 etapa anterior o sus opciones), ✎ resultado propio, ✗ error.
 
@@ -437,6 +443,7 @@ src/animation_pipeline/
 │   ├── esquema.py                Ayuda y opciones de cada clave, leídas de los comentarios del YAML
 │   ├── componentes.py            Cómo se muestra cada campo y refresco de todas las vistas
 │   ├── panel_lateral.py          Entrada, estados y ejecución completa
+│   ├── temas.py                  Selector de tema y modo claro/oscuro
 │   ├── pestana_resumen.py        Todos los resultados
 │   ├── pestana_etapas.py         Una pestaña por etapa, generada desde ETAPAS
 │   └── pestana_configuracion.py  Formulario generado desde la configuración

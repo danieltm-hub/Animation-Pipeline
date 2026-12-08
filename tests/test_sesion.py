@@ -190,3 +190,14 @@ def test_app_se_construye():
     from animation_pipeline.gui.app import crear_app
 
     assert crear_app("sin_ia") is not None
+
+
+def test_temas():
+    pytest.importorskip("gradio")
+    from animation_pipeline.gui import temas
+
+    assert temas.aplicar("no-existe", "raro") == (temas.POR_DEFECTO, "Sistema", "")
+    nombre, modo, hoja = temas.aplicar("Océano", "Oscuro")
+    assert (nombre, modo) == ("Océano", "Oscuro")
+    assert "<style" in hoja and ":root" in hoja and ".dark" in hoja
+    assert "localStorage" in temas.JS_CARGAR and "dark" in temas.JS_CAMBIAR
