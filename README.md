@@ -195,7 +195,11 @@ el mismo resultado y tarda milisegundos o pocos segundos.
 | Animación procedural       | `animacion.backend: procedural`         | Personaje (respirar, balanceo, cabeza, brazos, rebote) + cámara parallax, en bucle |
 
 Limitaciones: las partes por proporciones y el esqueleto suponen una figura
-humanoide de pie; con animales u objetos usa `grounded-sam2`. El recorte por
+humanoide de pie, de frente o de espalda; con animales u objetos usa
+`grounded-sam2`. En las vistas laterales no hay hueco entre las piernas ni
+entre brazo y tronco, así que la división es aproximada (una capa puede salir
+como brazo). Si los brazos están pegados al cuerpo, se separan por la línea de
+contorno entre brazo y tronco cuando la imagen la tiene. El recorte por
 color necesita fondo liso. El relieve es una aproximación: no sabe que una
 nariz sobresale, solo que el centro de cada zona es más grueso que el borde.
 

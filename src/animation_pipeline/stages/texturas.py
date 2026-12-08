@@ -165,7 +165,7 @@ def _partes_proporciones(imagen: np.ndarray, partes: dict[str, str], opciones: d
     """
     if alfa is None:
         alfa = mascara_por_color_de_fondo(imagen, float(opciones.get("tolerancia", 30)))
-    esqueleto = partes_por_proporciones(alfa)
+    esqueleto = partes_por_proporciones(alfa, imagen)
     if esqueleto is None:
         return {}
     return {n: m.astype(np.float32) for n, m in esqueleto.partes.items() if n in partes and m.any()}
@@ -256,7 +256,7 @@ class Texturas(Etapa):
             Image.fromarray(recorte).save(ruta)
             ctx.texturas[f"vista_{nombre}"] = ruta
 
-            esqueleto = partes_por_proporciones(alfa)
+            esqueleto = partes_por_proporciones(alfa, vista)
             if esqueleto is not None:
                 esqueletos[nombre] = {
                     "cuello": esqueleto.cuello, "hombro_izq": esqueleto.hombro_izq,

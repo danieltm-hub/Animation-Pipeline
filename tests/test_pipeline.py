@@ -292,3 +292,14 @@ def test_profundidad_inflada_pone_el_sujeto_delante(tmp_path):
     ctx = Pipeline(cargar_config("sin_ia"), animar=True).ejecutar(ruta, tmp_path / "a.gif")
     assert ctx.profundidad[45, 30] > ctx.profundidad[45, 5] + 0.3
     assert ctx.mascara[45, 30] > 0.9 and ctx.mascara[45, 5] < 0.1
+
+
+def test_hoja_de_entrada_conserva_resolucion_por_vista(tmp_path):
+    hoja = np.kron(_hoja_sintetica(), np.ones((4, 4, 1), dtype=np.uint8))   # 1920 x 640
+    ruta = tmp_path / "hoja.png"
+    Image.fromarray(hoja).save(ruta)
+    config = cargar_config("sin_ia").con_cambios({
+        "vistas": {"backend": "hoja", "entrada_es_hoja": True},
+        "exportacion": {"carpeta": str(tmp_path)}})
+    ctx = Pipeline(config, animar=False).ejecutar(ruta)
+    assert max(ctx.vistas["derecha"].shape[:2]) >= 500       # no 512 / 4

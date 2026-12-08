@@ -20,7 +20,8 @@ import math
 import numpy as np
 
 from ..procedural import Esqueleto, partes_por_proporciones, suave
-from .animacion import _a_uint8, _coordenadas, _desenfoque_caja, _muestrear_bilineal, _trayectoria, rellenar
+from .animacion import (_a_uint8, _coordenadas, _desenfoque_caja, _muestrear_bilineal, _trayectoria,
+                        profundidad_extendida, rellenar)
 from .base import Contexto
 
 PERSONAJE_POR_DEFECTO = {
@@ -116,14 +117,14 @@ def animar_procedural(ctx: Contexto, opciones: dict) -> tuple[list[np.ndarray], 
     if mascara is None:
         mascara = mascara_por_color_de_fondo(imagen, float(opciones.get("tolerancia", 30))).astype(np.float32)
 
-    esqueleto = partes_por_proporciones(mascara)
+    esqueleto = partes_por_proporciones(mascara, imagen)
     deformador = Deformador(esqueleto, (alto, ancho), opciones.get("personaje")) if esqueleto else None
     ctx.extra["esqueleto"] = esqueleto
 
     hueco = _desenfoque_caja((mascara > 0.5).astype(np.float32), 3) > 0.01
     fondo = rellenar(imagen, hueco)
     prof_fondo = rellenar(prof, hueco)
-    sujeto = np.concatenate([imagen.astype(np.float32), prof[..., None],
+    sujeto = np.concatenate([imagen.astype(np.float32), profundidad_extendida(prof, mascara)[..., None],
                              mascara.astype(np.float32)[..., None]], axis=-1)
 
     fotogramas = []
