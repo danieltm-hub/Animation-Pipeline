@@ -7,6 +7,10 @@ Backends disponibles:
 * ``depth-anything-v2``: Depth Anything V2 mediante ``transformers`` (extra
   ``ia``). Alternativa ligera de instalar; usa solo Small, que es Apache 2.0
   (Base y Large son no comerciales).
+* ``inflado``: procedural, sin IA. Separa el sujeto por el color del fondo y
+  convierte su silueta en un relieve redondeado; el fondo queda como un
+  plano inclinado (arriba lejos). Pensado para imágenes generadas con fondo
+  liso, como las del paso texto -> imagen.
 * ``gradiente``: profundidad sintética (arriba lejos, abajo cerca). No usa IA;
   sirve para probar el pipeline en cualquier máquina.
 
@@ -29,6 +33,18 @@ _cache_modelos: dict[tuple[str, str], object] = {}
 def _backend_gradiente(imagen: np.ndarray, opciones: dict, dispositivo: str) -> np.ndarray:
     alto, ancho = imagen.shape[:2]
     return np.tile(np.linspace(0.0, 1.0, alto, dtype=np.float32)[:, None], (1, ancho))
+
+
+def _backend_inflado(imagen: np.ndarray, opciones: dict, dispositivo: str) -> np.ndarray:
+    from ..procedural import inflar
+    from .vistas import mascara_por_color_de_fondo
+
+    mascara = mascara_por_color_de_fondo(imagen, float(opciones.get("tolerancia", 30)))
+    fondo = _backend_gradiente(imagen, opciones, dispositivo) * 0.5
+    if not 0.005 < mascara.mean() < 0.95:
+        return fondo                    # sin sujeto claro: solo el plano del fondo
+    relieve = inflar(mascara, float(opciones.get("redondez", 1.0)))
+    return np.where(mascara, 0.6 + 0.4 * relieve, fondo).astype(np.float32)
 
 
 def _backend_depth_anything_3(imagen: np.ndarray, opciones: dict, dispositivo: str) -> np.ndarray:
@@ -90,6 +106,7 @@ def _backend_depth_anything_v2(imagen: np.ndarray, opciones: dict, dispositivo: 
 
 BACKENDS: dict[str, Callable[[np.ndarray, dict, str], np.ndarray]] = {
     "gradiente": _backend_gradiente,
+    "inflado": _backend_inflado,
     "depth-anything-3": _backend_depth_anything_3,
     "depth-anything-v2": _backend_depth_anything_v2,
 }

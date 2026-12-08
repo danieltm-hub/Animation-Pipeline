@@ -6,6 +6,9 @@ Backends:
   según su cercanía, así lo cercano se mueve más que el fondo. Si hay máscara
   del sujeto, el sujeto se mueve como una capa aparte sobre un fondo con el
   hueco rellenado. Solo NumPy, sin GPU, tarda segundos.
+* ``procedural`` (nivel ligero): el parallax anterior más movimiento del
+  propio personaje (respirar, balancearse, cabeza y brazos), sin IA. Ver
+  :mod:`animacion_procedural`.
 * ``wan2.2`` (niveles medio y alto): genera vídeo nuevo con Wan 2.2. Ver
   :mod:`animacion_wan`.
 """
@@ -106,6 +109,20 @@ def rellenar(datos: np.ndarray, hueco: np.ndarray) -> np.ndarray:
     return resultado
 
 
+def profundidad_extendida(profundidad: np.ndarray, mascara: np.ndarray) -> np.ndarray:
+    """Profundidad del sujeto prolongada hacia fuera de su silueta.
+
+    El parallax lee la profundidad en el píxel de destino. Si fuera del sujeto
+    se leyera la del fondo, las partes finas (bastones, antenas, piernas) se
+    adelgazarían o desaparecerían al moverse; con la del sujeto se mueven
+    enteras.
+    """
+    dentro = mascara > 0.5
+    if not dentro.any() or dentro.all():
+        return profundidad
+    return rellenar(profundidad, ~dentro)
+
+
 def animar_parallax(ctx: Contexto, opciones: dict) -> tuple[list[np.ndarray], int]:
     fps = int(opciones.get("fps", 24))
     duracion = float(opciones.get("duracion_s", 4.0))
@@ -123,11 +140,12 @@ def animar_parallax(ctx: Contexto, opciones: dict) -> tuple[list[np.ndarray], in
     hueco = _desenfoque_caja(hueco.astype(np.float32), 3) > 0.01  # margen para el halo
     fondo = rellenar(imagen, hueco)
     prof_fondo = rellenar(prof, hueco)
+    prof_sujeto = profundidad_extendida(prof, mascara)
     fotogramas = []
     for i in range(n):
         dx, dy, zoom = _trayectoria(movimiento, i / n)
         xf, yf = _coordenadas(prof_fondo, dx, dy, zoom, intensidad)
-        xs, ys = _coordenadas(prof, dx, dy, zoom, intensidad)
+        xs, ys = _coordenadas(prof_sujeto, dx, dy, zoom, intensidad)
         capa_fondo = _muestrear_bilineal(fondo, xf, yf)
         capa_sujeto = _muestrear_bilineal(imagen, xs, ys)
         alfa = _muestrear_bilineal(mascara, xs, ys)[..., None]
@@ -146,12 +164,16 @@ class Animacion(Etapa):
             if ctx.profundidad is None:
                 raise RuntimeError("El parallax necesita el mapa de profundidad")
             ctx.fotogramas, fps = animar_parallax(ctx, self.opciones)
+        elif backend == "procedural":
+            from .animacion_procedural import animar_procedural
+
+            ctx.fotogramas, fps = animar_procedural(ctx, self.opciones)
         elif backend == "wan2.2":
             from .animacion_wan import animar_wan
 
             ctx.fotogramas, fps = animar_wan(ctx, self.opciones)
         else:
-            raise ValueError(f"Backend de animación desconocido: {backend!r} (parallax | wan2.2)")
+            raise ValueError(f"Backend de animación desconocido: {backend!r} (parallax | procedural | wan2.2)")
         ctx.extra["fps"] = fps
 
 

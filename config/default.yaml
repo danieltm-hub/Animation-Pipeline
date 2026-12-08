@@ -31,7 +31,7 @@ comun:
   texturas:
     activo: true
     recorte: birefnet          # birefnet | color (fondo liso, sin modelo)
-    partes_backend: grounded-sam2   # grounded-sam2 | sam3 | ninguno
+    partes_backend: grounded-sam2   # grounded-sam2 | sam3 | proporciones (sin IA) | ninguno
     detector: IDEA-Research/grounding-dino-tiny
     sam: facebook/sam2.1-hiera-tiny
     partes:                    # nombre del archivo: texto que se busca (en inglés)
@@ -43,23 +43,37 @@ comun:
       piernas: leg
       pies: shoe
     ancho_atlas: 2048
+    # Pasos procedurales (sin IA)
+    igualar_color: 0.0         # 0-1: acerca el color de cada vista al de la frontal
+    normales: true             # mapas de normales desde el relieve de la silueta
+    fuerza_normales: 1.0       # 1 = sección redonda; menos, más plano
+    relleno_bordes: 8          # píxeles de color extendido alrededor de cada recorte
   carga:
     resolucion_max: 768        # lado mayor en píxeles; la imagen se reduce si es más grande
   profundidad:
-    backend: depth-anything-3  # depth-anything-3 | depth-anything-v2 | gradiente (sin IA)
+    backend: depth-anything-3  # depth-anything-3 | depth-anything-v2 | inflado (sin IA) | gradiente (sin IA)
     modelo: depth-anything/DA3-BASE
     resolucion_proceso: 504    # resolución a la que trabaja el modelo
     suavizado: 1               # desenfoque del mapa (0 = sin suavizar)
   segmentacion:
-    backend: ninguno           # birefnet | umbral | ninguno
+    backend: ninguno           # birefnet | umbral | color (sin IA) | ninguno
     modelo: ZhengPeng7/BiRefNet
     resolucion: 1024
     percentil: 0.7             # solo "umbral": fracción de píxeles que se consideran fondo
+    inflado: 0.0               # 0-1: abomba el sujeto en la profundidad según su silueta (sin IA)
   animacion:
-    backend: parallax          # parallax | wan2.2
-    # Opciones de parallax
-    movimiento: circulo        # circulo | horizontal | zoom
-    intensidad: 0.04           # desplazamiento máximo como fracción del ancho
+    backend: procedural        # parallax | procedural | wan2.2
+    # Opciones de parallax y procedural
+    movimiento: circulo        # cámara: circulo | horizontal | zoom
+    intensidad: 0.04           # desplazamiento máximo como fracción del ancho (0 = cámara fija)
+    # Solo procedural: movimiento del personaje, en bucle. 0 desactiva cada uno.
+    ciclos: 1                  # repeticiones del ciclo en la duración del vídeo
+    personaje:
+      respirar: 0.012          # estiramiento vertical (fracción de la altura)
+      balanceo: 0.015          # vaivén lateral desde los pies (fracción de la altura)
+      rebote: 0.0              # salto vertical (fracción de la altura)
+      cabeza: 3.0              # giro de la cabeza alrededor del cuello (grados)
+      brazos: 4.0              # balanceo de los brazos alrededor de los hombros (grados)
     fps: 24
     duracion_s: 4.0
   exportacion:
@@ -82,8 +96,9 @@ perfiles:
       modelo: depth-anything/DA3-BASE      # DA3-SMALL si va justo de memoria
     segmentacion:
       backend: birefnet                    # "umbral" si no quieres otro modelo
+      inflado: 0.3
     animacion:
-      backend: parallax
+      backend: procedural
       intensidad: 0.04
       fps: 24
       duracion_s: 4.0
@@ -105,6 +120,7 @@ perfiles:
       guia: 4.0
     texturas:
       partes_backend: grounded-sam2
+      igualar_color: 0.5
     profundidad:
       modelo: depth-anything/DA3MONO-LARGE
     animacion:
@@ -137,6 +153,7 @@ perfiles:
       guia: 4.0
     texturas:
       partes_backend: grounded-sam2
+      igualar_color: 0.5
       detector: IDEA-Research/grounding-dino-base
       sam: facebook/sam2.1-hiera-large
     profundidad:
@@ -158,7 +175,8 @@ perfiles:
     exportacion:
       formato: mp4
 
-  # Sin modelos de IA: profundidad sintética y máscara por umbral. Para pruebas.
+  # Sin modelos de IA: todo procedural. Funciona mejor con fondo liso
+  # (p. ej. hojas de personaje); con fotos, el recorte por color es tosco.
   sin_ia:
     carga:
       resolucion_max: 512
@@ -166,13 +184,13 @@ perfiles:
       backend: ninguno
     texturas:
       recorte: color
-      partes_backend: ninguno
+      partes_backend: proporciones
     profundidad:
-      backend: gradiente
+      backend: inflado
       modelo: null
     segmentacion:
-      backend: umbral
+      backend: color
     animacion:
-      backend: parallax
+      backend: procedural
       fps: 12
       duracion_s: 2.0

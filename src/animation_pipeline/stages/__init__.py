@@ -18,13 +18,21 @@ if TYPE_CHECKING:
     from ..config import PipelineConfig
 
 
+def _vistas_en_hoja(config: "PipelineConfig") -> int:
+    """Número de vistas si la imagen de entrada es una hoja de personaje; si no, 1."""
+    v = config.vistas
+    if v.get("backend") == "hoja" and v.get("entrada_es_hoja"):
+        return len(v.get("vistas") or config.generacion.get("vistas") or [1, 2, 3, 4])
+    return 1
+
+
 def etapas_por_defecto(config: "PipelineConfig", animar: bool = True) -> list[Etapa]:
     """Orden: generación -> carga -> vistas -> texturas -> profundidad ->
     segmentación -> animación -> exportación."""
     carpeta = config.exportacion.get("carpeta", "salidas")
     etapas: list[Etapa] = [
         GeneracionImagen(config.generacion),
-        CargaImagen(config.carga),
+        CargaImagen({**config.carga, "vistas_en_hoja": _vistas_en_hoja(config)}),
         Vistas({"resolucion_max": config.carga.get("resolucion_max", 768), **config.vistas}),
         Texturas({"carpeta": carpeta, **config.texturas}),
     ]

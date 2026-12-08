@@ -4,15 +4,28 @@ Para cada vista:
 
 1. Recorta el sujeto con fondo transparente (BiRefNet o color de fondo).
 2. Si se pide, lo divide en partes (cabeza, torso, brazos...) buscándolas por
-   texto con Grounding DINO + SAM 2.1 (ambos Apache 2.0) o con SAM 3.
+   texto con Grounding DINO + SAM 2.1 (ambos Apache 2.0) o con SAM 3, o de
+   forma procedural por las proporciones de la silueta (``proporciones``).
 3. Empaqueta todos los recortes en un atlas de texturas (``atlas.png``) y
    guarda sus coordenadas en ``atlas.json``.
+
+Pasos procedurales opcionales (sin IA):
+
+* ``igualar_color`` (0 a 1): acerca el color de cada vista al de la frontal,
+  para que las vistas generadas por separado no cambien de tono.
+* ``normales``: mapa de normales de cada recorte a partir del relieve de su
+  silueta, con su propio atlas (``atlas_normales.png``).
+* ``relleno_bordes``: extiende el color de los recortes hacia el fondo
+  transparente del atlas (edge padding), para que no aparezcan costuras.
+* ``esqueleto.json``: cuello, hombros y cadera de cada vista, calculados por
+  proporciones. Sirven de puntos de giro para animar por recortes.
 
 Archivos generados en ``<carpeta>/<nombre>/texturas/``::
 
     vistas/frente.png ...           vista completa recortada (RGBA)
     partes/frente_cabeza.png ...    cada parte (RGBA)
-    atlas.png, atlas.json
+    normales/frente.png ...         mapa de normales de cada vista
+    atlas.png, atlas_normales.png, atlas.json, esqueleto.json
 """
 
 from __future__ import annotations
@@ -23,6 +36,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from ..procedural import (distancia_al_borde, igualar_color, inflar, mapa_de_normales, partes_por_proporciones,
+                          rellenar_bordes)
 from .base import Contexto, Etapa
 from .segmentacion import mascara_birefnet
 from .vistas import mascara_por_color_de_fondo
@@ -138,7 +153,26 @@ def _partes_sam3(imagen: np.ndarray, partes: dict[str, str], opciones: dict,
     return resultado
 
 
-BACKENDS_PARTES = {"grounded-sam2": _partes_grounded_sam2, "sam3": _partes_sam3}
+PARTES_PROPORCIONES = ("cabeza", "torso", "brazos", "piernas", "pies")
+
+
+def _partes_proporciones(imagen: np.ndarray, partes: dict[str, str], opciones: dict,
+                         dispositivo: str, alfa: np.ndarray | None = None) -> dict[str, np.ndarray]:
+    """Partes de una figura humanoide por las proporciones de su silueta (sin IA).
+
+    Solo reconoce cabeza, torso, brazos, piernas y pies; el resto de nombres
+    pedidos (pelo, manos...) se ignoran.
+    """
+    if alfa is None:
+        alfa = mascara_por_color_de_fondo(imagen, float(opciones.get("tolerancia", 30)))
+    esqueleto = partes_por_proporciones(alfa, imagen)
+    if esqueleto is None:
+        return {}
+    return {n: m.astype(np.float32) for n, m in esqueleto.partes.items() if n in partes and m.any()}
+
+
+BACKENDS_PARTES = {"grounded-sam2": _partes_grounded_sam2, "sam3": _partes_sam3,
+                   "proporciones": _partes_proporciones}
 
 
 # ---------------------------------------------------------------- atlas
@@ -158,10 +192,30 @@ def empaquetar_atlas(recortes: dict[str, np.ndarray], ancho_max: int = 2048,
         x += w + separacion
         alto_fila = max(alto_fila, h)
     alto_total = y + alto_fila + 2 * separacion
-    atlas = np.zeros((alto_total, ancho_max, 4), dtype=np.uint8)
+    return componer_atlas(recortes, posiciones, (alto_total, ancho_max)), posiciones
+
+
+def componer_atlas(recortes: dict[str, np.ndarray], posiciones: dict[str, dict[str, int]],
+                   forma: tuple[int, int]) -> np.ndarray:
+    """Pega cada recorte en su posición; sirve para atlas paralelos (p. ej. normales)."""
+    atlas = np.zeros((*forma, 4), dtype=np.uint8)
     for k, p in posiciones.items():
-        atlas[p["y"]:p["y"] + p["alto"], p["x"]:p["x"] + p["ancho"]] = recortes[k]
-    return atlas, posiciones
+        if k in recortes:
+            atlas[p["y"]:p["y"] + p["alto"], p["x"]:p["x"] + p["ancho"]] = recortes[k]
+    return atlas
+
+
+def normales_rgba(recorte: np.ndarray, fuerza: float = 1.0) -> np.ndarray:
+    """Mapa de normales (RGBA) del relieve inflado de un recorte RGBA.
+
+    Con ``fuerza`` 1 el relieve es tan alto como ancha es la zona más gruesa
+    (sección circular); valores menores lo aplanan.
+    """
+    alfa = recorte[..., 3]
+    dentro = alfa > 127
+    radio = float(distancia_al_borde(dentro).max())
+    normales = mapa_de_normales(inflar(dentro), fuerza * radio)
+    return np.concatenate([normales, alfa[..., None]], axis=-1)
 
 
 # ---------------------------------------------------------------- etapa
@@ -184,8 +238,16 @@ class Texturas(Etapa):
             (carpeta / "partes").mkdir(exist_ok=True)
 
         recortes: dict[str, np.ndarray] = {}
+        esqueletos: dict[str, dict] = {}
+        fuerza_color = float(op.get("igualar_color", 0.0))
+        referencia = None
         for nombre, vista in ctx.vistas.items():
             alfa = mascara_sujeto(vista, op, ctx.dispositivo)
+            if referencia is None:
+                referencia = (vista, alfa)
+            elif fuerza_color > 0:
+                vista = igualar_color(vista, referencia[0], fuerza_color, alfa, referencia[1])
+                ctx.vistas[nombre] = vista
             recorte = recortar_rgba(vista, alfa)
             if recorte is None:
                 continue
@@ -194,12 +256,23 @@ class Texturas(Etapa):
             Image.fromarray(recorte).save(ruta)
             ctx.texturas[f"vista_{nombre}"] = ruta
 
+            esqueleto = partes_por_proporciones(alfa, vista)
+            if esqueleto is not None:
+                esqueletos[nombre] = {
+                    "cuello": esqueleto.cuello, "hombro_izq": esqueleto.hombro_izq,
+                    "hombro_der": esqueleto.hombro_der, "cadera": esqueleto.cadera,
+                    "pies": esqueleto.pies, "alto": esqueleto.alto,
+                }
+
             if backend_partes == "ninguno":
                 continue
             if backend_partes not in BACKENDS_PARTES:
                 raise ValueError(f"Backend de partes desconocido: {backend_partes!r} "
-                                 f"(grounded-sam2 | sam3 | ninguno)")
-            mascaras = BACKENDS_PARTES[backend_partes](vista, partes, op, ctx.dispositivo)
+                                 f"(grounded-sam2 | sam3 | proporciones | ninguno)")
+            if backend_partes == "proporciones":
+                mascaras = _partes_proporciones(vista, partes, op, ctx.dispositivo, alfa)
+            else:
+                mascaras = BACKENDS_PARTES[backend_partes](vista, partes, op, ctx.dispositivo)
             for parte, m in mascaras.items():
                 recorte_parte = recortar_rgba(vista, m * (alfa > 0.5))
                 if recorte_parte is None:
@@ -212,11 +285,32 @@ class Texturas(Etapa):
 
         if ctx.extra.get("hoja") is not None:
             Image.fromarray(ctx.extra["hoja"]).save(carpeta / "hoja.png")
+        if esqueletos:
+            (carpeta / "esqueleto.json").write_text(
+                json.dumps(esqueletos, ensure_ascii=False, indent=2), encoding="utf-8")
 
-        if recortes:
-            atlas, posiciones = empaquetar_atlas(recortes, int(op.get("ancho_atlas", 2048)))
-            Image.fromarray(atlas).save(carpeta / "atlas.png")
-            (carpeta / "atlas.json").write_text(json.dumps(
-                {"ancho": atlas.shape[1], "alto": atlas.shape[0], "regiones": posiciones},
-                ensure_ascii=False, indent=2), encoding="utf-8")
-            ctx.texturas["atlas"] = carpeta / "atlas.png"
+        if not recortes:
+            return
+        relleno = int(op.get("relleno_bordes", 0))
+        atlas, posiciones = empaquetar_atlas(recortes, int(op.get("ancho_atlas", 2048)),
+                                             separacion=max(4, relleno))
+        if relleno > 0:
+            atlas = rellenar_bordes(atlas, relleno)
+        Image.fromarray(atlas).save(carpeta / "atlas.png")
+        (carpeta / "atlas.json").write_text(json.dumps(
+            {"ancho": atlas.shape[1], "alto": atlas.shape[0], "regiones": posiciones},
+            ensure_ascii=False, indent=2), encoding="utf-8")
+        ctx.texturas["atlas"] = carpeta / "atlas.png"
+
+        if op.get("normales", False):
+            (carpeta / "normales").mkdir(exist_ok=True)
+            fuerza = float(op.get("fuerza_normales", 1.0))
+            normales = {k: normales_rgba(r, fuerza) for k, r in recortes.items()}
+            for k, n in normales.items():
+                if k.startswith("vista_"):
+                    Image.fromarray(n).save(carpeta / "normales" / f"{k[len('vista_'):]}.png")
+            atlas_n = componer_atlas(normales, posiciones, atlas.shape[:2])
+            if relleno > 0:
+                atlas_n = rellenar_bordes(atlas_n, relleno)
+            Image.fromarray(atlas_n).save(carpeta / "atlas_normales.png")
+            ctx.texturas["atlas_normales"] = carpeta / "atlas_normales.png"

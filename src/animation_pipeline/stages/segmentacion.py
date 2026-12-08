@@ -8,7 +8,13 @@ Backends:
 * ``birefnet``: BiRefNet (MIT) vía ``transformers``; recorte fino del sujeto.
 * ``umbral``: corta el propio mapa de profundidad (lo más cercano es el
   sujeto). No usa modelo extra; los bordes son más toscos.
+* ``color``: procedural, sin IA. Todo lo que se aleja del color de las
+  esquinas es sujeto. Bordes limpios con fondo liso (imágenes generadas).
 * ``ninguno``: no genera máscara.
+
+Opción ``inflado`` (0 a 1, procedural): con la máscara ya calculada, suma a la
+profundidad un relieve redondeado de la silueta. Corrige el aspecto de
+"recorte de cartón" que dejan los modelos de profundidad en personajes.
 """
 
 from __future__ import annotations
@@ -65,6 +71,13 @@ def mascara_birefnet(imagen: np.ndarray, opciones: dict, dispositivo: str) -> np
                       dtype=np.float32).clip(0.0, 1.0)
 
 
+def _backend_color(ctx: Contexto, opciones: dict) -> np.ndarray:
+    from .vistas import mascara_por_color_de_fondo
+
+    mascara = mascara_por_color_de_fondo(ctx.imagen, float(opciones.get("tolerancia", 30)))
+    return np.clip(suavizar(mascara.astype(np.float32), 0.7), 0.0, 1.0)
+
+
 def _backend_birefnet(ctx: Contexto, opciones: dict) -> np.ndarray:
     return mascara_birefnet(ctx.imagen, opciones, ctx.dispositivo)
 
@@ -72,6 +85,7 @@ def _backend_birefnet(ctx: Contexto, opciones: dict) -> np.ndarray:
 BACKENDS: dict[str, Callable[[Contexto, dict], np.ndarray]] = {
     "birefnet": _backend_birefnet,
     "umbral": _backend_umbral,
+    "color": _backend_color,
 }
 
 
@@ -89,3 +103,21 @@ class Segmentacion(Etapa):
             raise ValueError(f"Backend de segmentación desconocido: {backend!r}. "
                              f"Disponibles: ninguno, {', '.join(BACKENDS)}")
         ctx.mascara = BACKENDS[backend](ctx, self.opciones)
+
+        peso = float(self.opciones.get("inflado", 0.0))
+        if peso > 0 and ctx.profundidad is not None:
+            ctx.profundidad = inflar_profundidad(ctx.profundidad, ctx.mascara, peso)
+
+
+def inflar_profundidad(profundidad: np.ndarray, mascara: np.ndarray, peso: float) -> np.ndarray:
+    """Abomba el sujeto en el mapa de profundidad según el relieve de su silueta."""
+    from ..procedural import inflar
+    from .profundidad import normalizar
+
+    relieve = inflar(mascara)
+    sujeto = mascara > 0.5
+    if not sujeto.any():
+        return profundidad
+    # El relieve ocupa como mucho un tercio del rango de profundidad del sujeto al fondo.
+    rango = max(float(profundidad[sujeto].mean() - profundidad[~sujeto].mean()), 0.1) if (~sujeto).any() else 0.3
+    return normalizar(profundidad + peso * rango * relieve)
