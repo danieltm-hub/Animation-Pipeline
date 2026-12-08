@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "animation-pipeline"
+version = "0.1.0"
+description = "Pipeline local de texto o imagen a vistas, texturas y animación."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "pillow>=10.0",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# Base de IA: PyTorch, BiRefNet (segmentación) y Depth Anything V2 Small.
+ia = [
+    "torch>=2.2",
+    "torchvision",
+    "transformers>=5.0",  # SAM 2.1 y SAM 3
+    "timm",
+    "kornia",
+    "einops",
+]
+# Depth Anything 3 (no está en PyPI; se instala desde su repositorio).
+da3 = [
+    "depth-anything-3 @ git+https://github.com/ByteDance-Seed/Depth-Anything-3.git",
+]
+# Modelos de difusión: Z-Image Turbo, Qwen-Image-Edit y Wan 2.2.
+difusion = [
+    "diffusers>=0.43",
+    "peft",
+    "accelerate",
+    "gguf",
+    "ftfy",
+]
+# Exportar a MP4 (sin esto solo se exporta GIF).
+video = [
+    "imageio>=2.34",
+    "imageio-ffmpeg>=0.5",
+]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+animation-pipeline = "animation_pipeline.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

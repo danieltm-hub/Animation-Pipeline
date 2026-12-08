@@ -1,0 +1,29 @@
+# Equivale a: pip install -e ".[ia,da3,difusion,video]"
+# Para instalar solo una parte, usa los extras de pyproject.toml.
+
+# Núcleo
+numpy>=1.24
+pillow>=10.0
+pyyaml>=6.0
+
+# IA base: PyTorch, BiRefNet y Depth Anything V2 Small
+torch>=2.2
+torchvision
+transformers>=5.0
+timm
+kornia
+einops
+
+# Depth Anything 3
+depth-anything-3 @ git+https://github.com/ByteDance-Seed/Depth-Anything-3.git
+
+# Difusión: Z-Image Turbo, Qwen-Image-Edit y Wan 2.2
+diffusers>=0.43
+peft
+accelerate
+gguf
+ftfy
+
+# Exportar a MP4
+imageio>=2.34
+imageio-ffmpeg>=0.5
