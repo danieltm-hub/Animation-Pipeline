@@ -1,0 +1,56 @@
+"""Interfaz de línea de comandos."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+
+from .config import cargar_config, perfiles_disponibles
+from .pipeline import Pipeline
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="animation-pipeline",
+        description="Convierte una imagen en una animación con efecto 3D usando su profundidad.",
+    )
+    parser.add_argument("imagen", nargs="?", help="Ruta de la imagen de entrada")
+    parser.add_argument("-p", "--perfil", help="Perfil de profundidad (ver --listar-perfiles)")
+    parser.add_argument("-o", "--salida", help="Ruta del archivo de salida (.gif o .mp4)")
+    parser.add_argument("-c", "--config", help="Archivo YAML de configuración alternativo")
+    parser.add_argument("--dispositivo", choices=["auto", "cpu", "cuda", "mps"])
+    parser.add_argument("--movimiento", choices=["circulo", "horizontal", "zoom"])
+    parser.add_argument("--guardar-profundidad", action="store_true",
+                        help="Guarda también el mapa de profundidad como PNG")
+    parser.add_argument("--listar-perfiles", action="store_true")
+    parser.add_argument("-v", "--verbose", action="store_true")
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
+                        format="%(message)s")
+
+    if args.listar_perfiles:
+        print("\n".join(perfiles_disponibles(args.config)))
+        return 0
+    if not args.imagen:
+        parser.error("falta la ruta de la imagen")
+
+    config = cargar_config(args.perfil, args.config)
+    cambios: dict = {}
+    if args.dispositivo:
+        cambios["dispositivo"] = args.dispositivo
+    if args.movimiento:
+        cambios["animacion"] = {"movimiento": args.movimiento}
+    if args.guardar_profundidad:
+        cambios["exportacion"] = {"guardar_profundidad": True}
+    if cambios:
+        config = config.con_cambios(cambios)
+
+    ctx = Pipeline(config).ejecutar(args.imagen, args.salida)
+    print(ctx.ruta_salida)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

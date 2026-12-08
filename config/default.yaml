@@ -1,0 +1,76 @@
+# Configuración del pipeline imagen -> profundidad -> animación.
+#
+# Cada perfil define cuánto "trabaja" el pipeline según el nivel de
+# profundidad deseado: el tamaño del modelo que estima la profundidad,
+# la resolución de trabajo y la intensidad del efecto 3D (parallax).
+# Elige uno con:  animation-pipeline foto.jpg --perfil equilibrado
+
+perfil_por_defecto: equilibrado
+
+# Valores comunes a todos los perfiles. Cada perfil puede sobrescribirlos.
+comun:
+  dispositivo: auto          # auto | cpu | cuda | mps
+  carga:
+    resolucion_max: 768      # lado mayor en píxeles; la imagen se reduce si es más grande
+  profundidad:
+    backend: depth-anything  # depth-anything | gradiente (sin IA, para pruebas)
+    modelo: depth-anything/Depth-Anything-V2-Base-hf
+    suavizado: 1             # radio del desenfoque del mapa de profundidad (0 = sin suavizar)
+  animacion:
+    movimiento: circulo      # circulo | horizontal | zoom
+    intensidad: 0.04         # desplazamiento máximo como fracción del ancho
+    fps: 24
+    duracion_s: 4.0
+  exportacion:
+    formato: gif             # gif | mp4 (mp4 requiere el extra "video")
+    carpeta: salidas
+
+perfiles:
+  # Laptop sin GPU o con poca memoria: modelo pequeño y resolución baja.
+  rapido:
+    carga:
+      resolucion_max: 512
+    profundidad:
+      modelo: depth-anything/Depth-Anything-V2-Small-hf
+      suavizado: 2
+    animacion:
+      intensidad: 0.03
+      fps: 12
+      duracion_s: 3.0
+
+  # Punto medio: GPU con ~4 GB de VRAM o Apple Silicon.
+  equilibrado:
+    carga:
+      resolucion_max: 768
+    profundidad:
+      modelo: depth-anything/Depth-Anything-V2-Base-hf
+      suavizado: 1
+    animacion:
+      intensidad: 0.04
+      fps: 24
+      duracion_s: 4.0
+
+  # Máximo detalle de profundidad: GPU con 8 GB de VRAM o más.
+  calidad:
+    carga:
+      resolucion_max: 1024
+    profundidad:
+      modelo: depth-anything/Depth-Anything-V2-Large-hf
+      suavizado: 0
+    animacion:
+      intensidad: 0.05
+      fps: 30
+      duracion_s: 5.0
+    exportacion:
+      formato: mp4
+
+  # Sin modelos de IA: profundidad sintética. Sirve para probar el pipeline.
+  sin_ia:
+    carga:
+      resolucion_max: 512
+    profundidad:
+      backend: gradiente
+      modelo: null
+    animacion:
+      fps: 12
+      duracion_s: 2.0
