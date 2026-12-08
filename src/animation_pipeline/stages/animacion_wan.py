@@ -5,7 +5,7 @@
   que quepa en 12-16 GB de VRAM se pueden indicar archivos GGUF cuantizados
   (Q4/Q5) de los dos expertos en ``gguf_transformer`` y ``gguf_transformer_2``.
 
-Necesita el extra ``wan`` y una GPU NVIDIA. En CPU funciona, pero tarda horas.
+Necesita el extra ``difusion`` y una GPU NVIDIA. En CPU funciona, pero tarda horas.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ def _cargar(opciones: dict, dispositivo: str):
     except ImportError as e:
         raise RuntimeError(
             "El backend 'wan2.2' necesita diffusers, accelerate y gguf. "
-            "Instala con: pip install -e '.[ia,wan,video]'."
+            "Instala con: pip install -e '.[ia,difusion,video]'."
         ) from e
 
     modelo = opciones.get("modelo") or "Wan-AI/Wan2.2-TI2V-5B-Diffusers"

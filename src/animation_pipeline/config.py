@@ -29,7 +29,10 @@ class PipelineConfig:
 
     perfil: str
     dispositivo: str = "auto"
+    generacion: dict[str, Any] = field(default_factory=dict)
     carga: dict[str, Any] = field(default_factory=dict)
+    vistas: dict[str, Any] = field(default_factory=dict)
+    texturas: dict[str, Any] = field(default_factory=dict)
     profundidad: dict[str, Any] = field(default_factory=dict)
     segmentacion: dict[str, Any] = field(default_factory=dict)
     animacion: dict[str, Any] = field(default_factory=dict)
@@ -59,7 +62,10 @@ def cargar_config(perfil: str | None = None, ruta: str | Path | None = None) -> 
     return PipelineConfig(
         perfil=nombre,
         dispositivo=resuelto.get("dispositivo", "auto"),
+        generacion=resuelto.get("generacion", {}),
         carga=resuelto.get("carga", {}),
+        vistas=resuelto.get("vistas", {}),
+        texturas=resuelto.get("texturas", {}),
         profundidad=resuelto.get("profundidad", {}),
         segmentacion=resuelto.get("segmentacion", {}),
         animacion=resuelto.get("animacion", {}),

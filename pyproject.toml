@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "animation-pipeline"
 version = "0.1.0"
-description = "Pipeline local de imagen a animación con Depth Anything 3, BiRefNet y Wan 2.2."
+description = "Pipeline local de texto o imagen a vistas, texturas y animación."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
@@ -20,7 +20,7 @@ dependencies = [
 ia = [
     "torch>=2.2",
     "torchvision",
-    "transformers>=4.45",
+    "transformers>=5.0",  # SAM 2.1 y SAM 3
     "timm",
     "kornia",
     "einops",
@@ -29,9 +29,10 @@ ia = [
 da3 = [
     "depth-anything-3 @ git+https://github.com/ByteDance-Seed/Depth-Anything-3.git",
 ]
-# Wan 2.2 para los niveles medio y alto.
-wan = [
-    "diffusers>=0.35",
+# Modelos de difusión: Z-Image Turbo, Qwen-Image-Edit y Wan 2.2.
+difusion = [
+    "diffusers>=0.43",
+    "peft",
     "accelerate",
     "gguf",
     "ftfy",

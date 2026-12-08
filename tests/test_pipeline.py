@@ -99,3 +99,84 @@ def test_tamano_wan_respeta_area_y_multiplos():
     assert alto % 32 == 0 and ancho % 32 == 0
     assert alto * ancho <= 480 * 832
     assert abs(ancho / alto - 1024 / 768) < 0.1
+
+
+# ---------------------------------------------------------------- vistas y texturas
+
+from animation_pipeline.stages import generacion as gen_mod  # noqa: E402
+from animation_pipeline.stages.texturas import empaquetar_atlas  # noqa: E402
+from animation_pipeline.stages.vistas import cortar_hoja  # noqa: E402
+
+
+def _hoja_sintetica(n=4, ancho_vista=120, alto=160):
+    """Hoja blanca con n figuras de colores distintos separadas por fondo."""
+    hoja = np.full((alto, ancho_vista * n, 3), 255, dtype=np.uint8)
+    for i in range(n):
+        x0 = i * ancho_vista + 30 + i * 3
+        hoja[20:140, x0:x0 + 50] = (40 * i + 20, 100, 200 - 40 * i)   # cuerpo
+        hoja[5:20, x0 + 15:x0 + 35] = (200, 150, 120)                  # cabeza
+    return hoja
+
+
+def test_cortar_hoja_encuentra_cada_vista():
+    trozos = cortar_hoja(_hoja_sintetica(), 4)
+    assert len(trozos) == 4
+    cuerpos = [(40 * i + 20, 100, 200 - 40 * i) for i in range(4)]
+    for i, t in enumerate(trozos):
+        colores = {tuple(int(v) for v in c) for c in t.reshape(-1, 3)}
+        assert [c in colores for c in cuerpos] == [j == i for j in range(4)]
+
+
+def test_cortar_hoja_sin_separacion_usa_columnas_iguales():
+    lisa = np.zeros((50, 200, 3), dtype=np.uint8)
+    lisa[:, :] = (10, 200, 10)
+    lisa[0, 0] = (0, 0, 0)
+    trozos = cortar_hoja(lisa, 4, tolerancia=1000)
+    assert [t.shape[1] for t in trozos] == [50, 50, 50, 50]
+
+
+def test_atlas_no_solapa_recortes():
+    rng = np.random.default_rng(0)
+    recortes = {f"r{i}": np.full((rng.integers(10, 60), rng.integers(10, 80), 4), i + 1, np.uint8)
+                for i in range(12)}
+    atlas, pos = empaquetar_atlas(recortes, ancho_max=200)
+    for k, p in pos.items():
+        zona = atlas[p["y"]:p["y"] + p["alto"], p["x"]:p["x"] + p["ancho"]]
+        assert np.array_equal(zona, recortes[k])   # nadie pisó este recorte
+        assert p["x"] + p["ancho"] <= atlas.shape[1]
+
+
+def test_texto_a_vistas_y_texturas_sin_descargar_modelos(tmp_path, monkeypatch):
+    hoja = _hoja_sintetica()
+
+    class PipeFalso:
+        def __call__(self, prompt, height, width, **kw):
+            assert "turnaround" in prompt and "knight" in prompt
+            return type("R", (), {"images": [Image.fromarray(hoja)]})()
+
+    monkeypatch.setattr(gen_mod, "cargar_pipeline", lambda *a, **k: PipeFalso())
+    config = cargar_config("sin_ia").con_cambios({
+        "vistas": {"backend": "hoja"},
+        "texturas": {"recorte": "color"},
+        "exportacion": {"carpeta": str(tmp_path)},
+    })
+    ctx = Pipeline(config).ejecutar(texto="a knight", ruta_salida=tmp_path / "anim.gif")
+
+    assert list(ctx.vistas) == ["frente", "derecha", "espalda", "izquierda"]
+    carpeta = tmp_path / "a_knight" / "texturas"
+    for v in ctx.vistas:
+        with Image.open(carpeta / "vistas" / f"{v}.png") as img:
+            assert img.mode == "RGBA"
+            assert np.asarray(img)[..., 3].min() == 0      # el fondo es transparente
+    import json
+    datos = json.loads((carpeta / "atlas.json").read_text(encoding="utf-8"))
+    assert set(datos["regiones"]) == {f"vista_{v}" for v in ctx.vistas}
+    assert (carpeta / "hoja.png").exists()
+    assert (tmp_path / "anim.gif").exists()                  # y se animó la vista frontal
+
+
+def test_foto_normal_no_se_corta_como_hoja(imagen, tmp_path):
+    config = cargar_config("sin_ia").con_cambios({
+        "vistas": {"backend": "hoja"}, "exportacion": {"carpeta": str(tmp_path)}})
+    ctx = Pipeline(config, animar=False).ejecutar(imagen)
+    assert list(ctx.vistas) == ["frente"]

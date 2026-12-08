@@ -1,20 +1,86 @@
 # Animation-Pipeline
 
-Pipeline en Python que convierte una imagen fija en una animación, con modelos
-de IA que corren en local, en la propia laptop. Tiene tres niveles según el
-hardware: el **ligero** da a la imagen un efecto 3D (parallax) en segundos; el
-**medio** y el **alto** generan vídeo nuevo con un modelo de vídeo.
+Pipeline en Python que parte de un texto o de una imagen y produce:
+
+1. La imagen del personaje u objeto, generada a partir del texto.
+2. Sus **vistas** (frente, derecha, espalda, izquierda).
+3. Las vistas **seccionadas para texturas**: cada vista y cada parte
+   (cabeza, torso, brazos...) recortada con fondo transparente, más un atlas
+   de texturas con sus coordenadas.
+4. Una **animación** de la vista frontal.
+
+Todo corre en local, en la propia laptop. Tiene tres niveles según el
+hardware: **ligero**, **medio** y **alto**.
 
 ```
-imagen ──► carga ──► profundidad ──► segmentación ──► animación ──► exportación
-                     Depth Anything 3   BiRefNet        parallax 2.5D    .gif / .mp4
-                                                        o Wan 2.2
+texto ──► generación ──► vistas ──► texturas ──► profundidad ──► segmentación ──► animación ──► exportación
+          Z-Image Turbo  hoja o     BiRefNet +    Depth           BiRefNet         parallax 2.5D   .gif / .mp4
+                         Qwen-Image Grounding     Anything 3                       o Wan 2.2
+                         -Edit      DINO + SAM 2.1
+imagen ──────────────────┘ (si ya tienes la imagen, se salta la generación)
 ```
 
 Todos los modelos que usan los perfiles por defecto tienen licencia **Apache 2.0
 o MIT**, que permite uso comercial.
 
+Este README describe el código, pero ninguno de los modelos se ha ejecutado
+todavía con sus pesos reales: las pruebas automáticas usan sustitutos sin IA.
+
 ## Modelos y por qué se eligieron
+
+### Z-Image Turbo: generar la imagen desde el texto
+
+**Qué hace.** Convierte la descripción (`--texto`) en una imagen. El pipeline
+le añade instrucciones para que sirva de base para texturas: cuerpo entero,
+pose neutra (A-pose), fondo blanco liso y luz plana sin sombras. En el nivel
+ligero pide directamente una **hoja de personaje** con las cuatro vistas en
+fila; en los niveles medio y alto pide solo la vista frontal.
+
+**Por qué este.** Es el modelo abierto de imagen con mejor relación calidad y
+tamaño para una laptop (Alibaba Tongyi, Apache 2.0, 6 B parámetros). Genera en
+8 pasos, así que tarda segundos. Cabe en 16 GB de VRAM sin trucos, y en 8 GB con
+descarga a CPU o con un archivo GGUF cuantizado. Se descartaron FLUX.1 dev y
+FLUX.2 klein 9B (licencia no comercial), Qwen-Image (20 B, demasiado grande
+para generar la imagen base) y SDXL (calidad menor y licencia OpenRAIL con
+restricciones de uso). FLUX.2 klein 4B (Apache 2.0) es una alternativa válida.
+
+### Qwen-Image-Edit-2511 + LoRA "Multiple Angles": vistas consistentes
+
+**Qué hace.** Recibe la vista frontal y la redibuja desde otro ángulo (lado
+derecho, espalda, lado izquierdo) manteniendo el mismo personaje, ropa y
+colores. El LoRA de [fal](https://huggingface.co/fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA)
+le enseña a girar la cámara con instrucciones como
+`<sks> back view eye-level shot medium shot`.
+
+**Por qué este.** Es el modelo abierto (Apache 2.0, el LoRA también) que mejor
+mantiene la identidad del personaje entre vistas, que es lo que importa para
+que las texturas encajen. Es grande (20 B), así que solo se usa en los niveles
+medio y alto, con GGUF y descarga a CPU. Se descartaron MV-Adapter (Apache 2.0,
+pero se basa en SDXL con menor calidad y no se instala como paquete) y los
+generadores multivista de Hunyuan3D (licencia que excluye la UE, Reino Unido y
+Corea del Sur).
+
+En el nivel ligero no se usa: las vistas salen de la hoja de personaje que
+genera Z-Image Turbo, que el pipeline corta por los espacios de fondo entre
+figuras. Es mucho más rápido, pero las vistas pueden variar algo entre sí.
+
+### Grounding DINO + SAM 2.1: seccionar en partes para texturas
+
+**Qué hace.** Grounding DINO busca cada parte por su nombre (`head`, `torso`,
+`arm`...) y devuelve un rectángulo; SAM 2.1 convierte cada rectángulo en un
+recorte preciso con la forma exacta de la parte. Cada parte se guarda como PNG
+con fondo transparente y se coloca en el atlas de texturas. La lista de partes
+se edita en `texturas.partes`.
+
+**Por qué estos.** Los dos son Apache 2.0, están integrados en `transformers` y
+sus versiones pequeñas (tiny) ocupan menos de 2 GB de VRAM juntas, así que
+caben en el nivel ligero. En el nivel alto se usan las versiones grandes
+(Grounding DINO base y SAM 2.1 large). Alternativa incluida: SAM 3 (`partes_backend:
+sam3`), que busca las partes por texto él solo y suele dar mejores bordes, pero
+pide más VRAM y su licencia (SAM License) permite uso comercial con
+restricciones.
+
+Para el recorte de cada vista completa se reutiliza **BiRefNet** (ver abajo).
 
 ### Depth Anything 3: profundidad
 
@@ -45,10 +111,10 @@ instala solo con `transformers`, sin el repositorio de DA3.
 ### BiRefNet: separar el sujeto del fondo
 
 **Qué hace.** Recorta el sujeto principal de la imagen (una persona, un
-animal, un objeto) con bordes finos y devuelve una máscara. En el nivel ligero
-el sujeto se mueve como una capa aparte sobre el fondo, y el hueco que deja se
-rellena, lo que evita que el sujeto se "estire" o se deforme al mover la
-cámara.
+animal, un objeto) con bordes finos y devuelve una máscara. Se usa dos veces:
+para recortar cada vista con fondo transparente en la etapa de texturas, y en
+la animación del nivel ligero, donde el sujeto se mueve como una capa aparte
+sobre el fondo y el hueco que deja se rellena.
 
 **Por qué este.** Licencia MIT, es ligero (~0,2 B parámetros, 2–4 GB de VRAM) y
 funciona sin indicarle nada: no hace falta hacer clic ni escribir qué
@@ -92,19 +158,28 @@ detalles. Sin cuantizar no cabe en una laptop; con archivos GGUF Q4 o Q5 sí.
 
 ## Niveles de configuración
 
-| Nivel    | Resultado                                     | Profundidad     | Segmentación | Animación             | VRAM / RAM          | Tiempo por clip |
-|----------|-----------------------------------------------|-----------------|--------------|-----------------------|---------------------|-----------------|
-| `ligero` | Efecto 3D con la imagen original              | DA3-BASE        | BiRefNet     | Parallax 2.5D         | 4 GB / 16 GB        | segundos        |
-| `medio`  | Vídeo nuevo con movimiento del sujeto         | DA3MONO-LARGE   | —            | Wan 2.2 TI2V-5B       | 8–12 GB / 32 GB     | ~5–10 min       |
-| `alto`   | Vídeo nuevo, modelo más grande                | DA3MONO-LARGE   | —            | Wan 2.2 I2V-A14B GGUF | 12–16 GB / 32–64 GB | ~10–20 min      |
-| `sin_ia` | Prueba del pipeline sin descargar modelos     | gradiente       | umbral       | Parallax 2.5D         | —                   | segundos        |
+| Etapa              | `ligero`                         | `medio`                                 | `alto`                                     | `sin_ia`        |
+|--------------------|----------------------------------|-----------------------------------------|--------------------------------------------|-----------------|
+| Texto → imagen     | Z-Image Turbo, hoja con 4 vistas | Z-Image Turbo, vista frontal            | Z-Image Turbo, vista frontal               | —               |
+| Vistas             | Corte de la hoja                 | Qwen-Image-Edit-2511 + LoRA de ángulos  | Qwen-Image-Edit-2511 + LoRA de ángulos     | —               |
+| Partes (texturas)  | Grounding DINO tiny + SAM 2.1 tiny | Grounding DINO tiny + SAM 2.1 tiny    | Grounding DINO base + SAM 2.1 large        | —               |
+| Profundidad        | DA3-BASE                         | DA3MONO-LARGE                           | DA3MONO-LARGE                              | gradiente       |
+| Segmentación       | BiRefNet                         | —                                       | —                                          | umbral          |
+| Animación          | Parallax 2.5D                    | Wan 2.2 TI2V-5B                         | Wan 2.2 I2V-A14B GGUF                      | Parallax 2.5D   |
+| VRAM / RAM         | 8 GB / 16–32 GB                  | 8–12 GB / 32 GB                         | 12–16 GB / 32–64 GB                        | —               |
+| Tiempo aproximado  | 1–3 min                          | 15–30 min                               | 20–40 min                                  | segundos        |
+
+Cada modelo se carga, se usa y se libera por etapas, así que la VRAM necesaria
+es la del modelo más grande del nivel, no la suma.
 
 GPU de laptop de referencia: RTX 4060/5060 (8 GB) para el ligero, RTX 4080/5070 Ti
 (12 GB) para el medio y RTX 4090/5080 (16 GB) para el alto. Los niveles medio y
 alto necesitan GPU NVIDIA; en Mac o en CPU solo es práctico el ligero.
 
-Los tiempos son estimaciones de pruebas publicadas en GPU de escritorio; en una
-laptop serán algo mayores.
+Los tiempos son estimaciones a partir de pruebas publicadas en GPU de
+escritorio, no medidas en este proyecto; en una laptop serán algo mayores. La
+descarga secuencial a CPU (`descarga_cpu: secuencial`) permite usar modelos
+que no caben en la VRAM a cambio de tardar bastante más.
 
 ## Instalación
 
@@ -116,8 +191,7 @@ cd Animation-Pipeline
 python -m venv .venv
 source .venv/bin/activate          # En Windows: .venv\Scripts\activate
 
-pip install -e ".[ia,da3,video]"        # Nivel ligero
-pip install -e ".[ia,da3,wan,video]"    # Todos los niveles
+pip install -e ".[ia,da3,difusion,video]"    # Todos los niveles (recomendado)
 # pip install -e .                      # Mínimo: solo el perfil sin_ia y salida GIF
 ```
 
@@ -128,7 +202,20 @@ La primera ejecución descarga los modelos desde Hugging Face. Después se usa l
 copia en caché. BiRefNet se carga con `trust_remote_code=True`, porque publica
 su arquitectura como código en su repositorio de Hugging Face.
 
-### Nivel alto: archivos GGUF
+### Archivos GGUF (menos VRAM)
+
+Z-Image Turbo, Qwen-Image-Edit y Wan 2.2 aceptan un archivo GGUF cuantizado
+(Q4, Q5...) del transformer en la opción `gguf` de su etapa. En 8–12 GB de
+VRAM es muy recomendable para Qwen-Image-Edit (Q4 ≈ 12 GB). Busca en Hugging
+Face "Qwen-Image-Edit-2511 GGUF" o "Z-Image-Turbo GGUF" y pon la ruta local:
+
+```yaml
+medio:
+  vistas:
+    gguf: /ruta/qwen-image-edit-2511-Q4_K_M.gguf   # nombre de ejemplo
+```
+
+### Nivel alto: archivos GGUF de Wan 2.2
 
 Descarga los dos archivos GGUF (experto de alto ruido y de bajo ruido) de Wan
 2.2 I2V A14B en Q4 o Q5, por ejemplo desde
@@ -145,7 +232,13 @@ alto:
 ## Uso
 
 ```bash
-# Nivel ligero (por defecto)
+# Desde un texto: imagen, vistas, texturas y animación (nivel ligero)
+animation-pipeline --texto "a knight in silver armor with a red cape"
+
+# Solo la imagen, las vistas y las texturas, sin animar
+animation-pipeline --texto "a cartoon fox explorer" --perfil medio --sin-animacion --semilla 7
+
+# Desde una imagen propia (nivel ligero, por defecto)
 animation-pipeline foto.jpg
 
 # Elegir movimiento de cámara y guardar el mapa de profundidad
@@ -160,6 +253,21 @@ animation-pipeline foto.jpg --perfil sin_ia
 animation-pipeline --listar-perfiles
 ```
 
+Los textos funcionan mejor en inglés. Los resultados se guardan en
+`salidas/<nombre>/texturas/`:
+
+```
+salidas/a_knight_in_silver_armor_with_a_red_cape/texturas/
+├── hoja.png                 Hoja de personaje original (nivel ligero)
+├── vistas/frente.png ...    Cada vista recortada, fondo transparente
+├── partes/frente_cabeza.png ...   Cada parte de cada vista
+├── atlas.png                Todas las piezas en una sola textura
+└── atlas.json               Posición y tamaño de cada pieza en el atlas
+```
+
+Si ya tienes una hoja con varias vistas en fila, pásala como imagen con
+`vistas.entrada_es_hoja: true` en la configuración.
+
 Desde Python:
 
 ```python
@@ -168,6 +276,10 @@ from animation_pipeline import Pipeline, cargar_config
 config = cargar_config("ligero")
 ctx = Pipeline(config).ejecutar("foto.jpg", "salidas/foto.gif")
 print(ctx.ruta_salida, ctx.tiempos)
+
+# Desde texto, sin animar
+ctx = Pipeline(config, animar=False).ejecutar(texto="a robot gardener")
+print(ctx.texturas["atlas"])
 ```
 
 ## Configuración
@@ -179,6 +291,13 @@ cambia. Puedes usar tu propio archivo con `--config mi_config.yaml`.
 | Clave                          | Qué controla                                                     |
 |--------------------------------|------------------------------------------------------------------|
 | `dispositivo`                  | `auto`, `cpu`, `cuda` o `mps`                                    |
+| `generacion.modo`              | `hoja` (todas las vistas en una imagen) o `frente`               |
+| `generacion.vistas`            | Vistas que se piden: `frente`, `derecha`, `espalda`, `izquierda`, `tres_cuartos` |
+| `generacion.gguf`, `descarga_cpu` | Reducir VRAM de Z-Image Turbo                                 |
+| `vistas.backend`               | `hoja`, `qwen-edit` o `ninguno`                                  |
+| `texturas.recorte`             | `birefnet` o `color` (fondo liso, sin modelo)                    |
+| `texturas.partes_backend`      | `grounded-sam2`, `sam3` o `ninguno`                              |
+| `texturas.partes`              | Nombre del archivo y texto que se busca para cada parte          |
 | `carga.resolucion_max`         | Lado mayor de la imagen de trabajo, en píxeles                   |
 | `profundidad.backend`          | `depth-anything-3`, `depth-anything-v2` o `gradiente`            |
 | `profundidad.modelo`           | Modelo de Hugging Face o carpeta local                           |
@@ -205,12 +324,16 @@ src/animation_pipeline/
 ├── pipeline.py                   Orquestador de etapas
 └── stages/
     ├── base.py                   Contexto compartido y clase Etapa
+    ├── _difusores.py                Carga común de modelos de diffusers (GGUF, descarga a CPU)
+    ├── generacion.py             0. Texto → imagen con Z-Image Turbo
     ├── carga.py                  1. Carga y redimensiona la imagen
-    ├── profundidad.py            2. Depth Anything 3 / V2 / gradiente
-    ├── segmentacion.py           3. BiRefNet / umbral
-    ├── animacion.py              4. Parallax 2.5D y selección de backend
+    ├── vistas.py                 2. Corte de hoja / Qwen-Image-Edit
+    ├── texturas.py               3. Recortes, partes y atlas
+    ├── profundidad.py            4. Depth Anything 3 / V2 / gradiente
+    ├── segmentacion.py           5. BiRefNet / umbral
+    ├── animacion.py              6. Parallax 2.5D y selección de backend
     ├── animacion_wan.py             Backend Wan 2.2 (diffusers)
-    └── exportacion.py            5. Guarda GIF o MP4
+    └── exportacion.py            7. Guarda GIF o MP4
 tests/                            Pruebas con pytest (no necesitan IA)
 ```
 
@@ -256,6 +379,8 @@ pytest
 
 ## Próximos pasos
 
+- Proyectar las vistas sobre un modelo 3D (UV) para obtener texturas listas
+  para un motor de juego; hoy el atlas es 2D, con cada pieza recortada.
 - Guiar Wan 2.2 con el mapa de profundidad (Wan 2.2 Fun Control 14B), para que
   el vídeo del nivel alto respete la geometría de la imagen.
 - Rellenar el fondo detrás del sujeto con un modelo de inpainting (LaMa). Hoy

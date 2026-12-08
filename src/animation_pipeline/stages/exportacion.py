@@ -1,4 +1,4 @@
-"""Etapa 5: guardado de la animación (GIF o MP4)."""
+"""Etapa 7: guardado de la animación (GIF o MP4)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ class Exportacion(Etapa):
         if salida is None:
             formato = self.opciones.get("formato", "gif")
             carpeta = Path(self.opciones.get("carpeta", "salidas"))
-            salida = carpeta / f"{ctx.ruta_imagen.stem}.{formato}"
+            salida = carpeta / f"{ctx.nombre_base}.{formato}"
         salida.parent.mkdir(parents=True, exist_ok=True)
 
         if salida.suffix.lower() == ".mp4":

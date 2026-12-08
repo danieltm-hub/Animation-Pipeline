@@ -1,4 +1,4 @@
-"""Etapa 4: animación.
+"""Etapa 6: animación.
 
 Backends:
 

@@ -1,4 +1,4 @@
-"""Etapa 3: separación del sujeto principal y el fondo.
+"""Etapa 5: separación del sujeto principal y el fondo.
 
 Produce ``ctx.mascara`` (float en [0, 1], 1 = sujeto). El nivel ligero la usa
 para mover el sujeto como una capa aparte y rellenar el fondo que queda detrás.
@@ -34,7 +34,8 @@ def _backend_umbral(ctx: Contexto, opciones: dict) -> np.ndarray:
     return np.clip(suavizar(mascara, 1.5), 0.0, 1.0)
 
 
-def _backend_birefnet(ctx: Contexto, opciones: dict) -> np.ndarray:
+def mascara_birefnet(imagen: np.ndarray, opciones: dict, dispositivo: str) -> np.ndarray:
+    """Máscara del sujeto principal de ``imagen`` con BiRefNet (float en [0, 1])."""
     try:
         import torch
         from transformers import AutoModelForImageSegmentation
@@ -45,23 +46,27 @@ def _backend_birefnet(ctx: Contexto, opciones: dict) -> np.ndarray:
         ) from e
 
     modelo = opciones.get("modelo") or "ZhengPeng7/BiRefNet"
-    clave = (modelo, ctx.dispositivo)
+    clave = (modelo, dispositivo)
     if clave not in _cache_modelos:
         # BiRefNet publica su arquitectura como código en Hugging Face.
         red = AutoModelForImageSegmentation.from_pretrained(modelo, trust_remote_code=True)
-        _cache_modelos[clave] = red.to(ctx.dispositivo).eval()
+        _cache_modelos[clave] = red.to(dispositivo).eval()
     red = _cache_modelos[clave]
 
     lado = int(opciones.get("resolucion", 1024))
-    img = Image.fromarray(ctx.imagen).resize((lado, lado), Image.Resampling.BILINEAR)
+    img = Image.fromarray(imagen).resize((lado, lado), Image.Resampling.BILINEAR)
     x = (np.asarray(img, dtype=np.float32) / 255.0 - _MEDIA_IMAGENET) / _DESV_IMAGENET
-    tensor = torch.from_numpy(x.transpose(2, 0, 1))[None].to(ctx.dispositivo)
+    tensor = torch.from_numpy(x.transpose(2, 0, 1))[None].to(dispositivo)
     with torch.inference_mode():
         pred = red(tensor)[-1].sigmoid()[0, 0].float().cpu().numpy()
 
-    alto, ancho = ctx.imagen.shape[:2]
+    alto, ancho = imagen.shape[:2]
     return np.asarray(Image.fromarray(pred).resize((ancho, alto), Image.Resampling.BILINEAR),
                       dtype=np.float32).clip(0.0, 1.0)
+
+
+def _backend_birefnet(ctx: Contexto, opciones: dict) -> np.ndarray:
+    return mascara_birefnet(ctx.imagen, opciones, ctx.dispositivo)
 
 
 BACKENDS: dict[str, Callable[[Contexto, dict], np.ndarray]] = {

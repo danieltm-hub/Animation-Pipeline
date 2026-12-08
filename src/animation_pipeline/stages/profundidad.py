@@ -1,4 +1,4 @@
-"""Etapa 2: estimación del mapa de profundidad.
+"""Etapa 4: estimación del mapa de profundidad.
 
 Backends disponibles:
 
