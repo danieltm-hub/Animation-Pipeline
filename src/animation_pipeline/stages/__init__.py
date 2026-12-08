@@ -47,6 +47,15 @@ class DefinicionEtapa:
         return self.clase(self.opciones(config))
 
 
+def _vistas_en_hoja(c: "PipelineConfig") -> dict[str, Any]:
+    """Número de vistas si la imagen de entrada es una hoja de personaje; si no, 1."""
+    v = c.vistas
+    n = 1
+    if v.get("backend") == "hoja" and v.get("entrada_es_hoja"):
+        n = len(v.get("vistas") or c.generacion.get("vistas") or [1, 2, 3, 4])
+    return {"vistas_en_hoja": n}
+
+
 def _resolucion_de_carga(c: "PipelineConfig") -> dict[str, Any]:
     return {"resolucion_max": c.carga.get("resolucion_max", 768)}
 
@@ -61,6 +70,7 @@ ETAPAS: tuple[DefinicionEtapa, ...] = (
         descripcion="Texto → imagen con Z-Image Turbo. Solo se ejecuta si la entrada es un texto."),
     DefinicionEtapa(
         "carga", "Carga", CargaImagen, "carga", produce=("imagen",),
+        opciones_extra=_vistas_en_hoja,
         descripcion="Lee la imagen de entrada y la redimensiona. Si la generación ya creó "
                     "una imagen, no hace nada."),
     DefinicionEtapa(

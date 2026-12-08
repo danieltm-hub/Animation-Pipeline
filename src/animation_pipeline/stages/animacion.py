@@ -109,6 +109,20 @@ def rellenar(datos: np.ndarray, hueco: np.ndarray) -> np.ndarray:
     return resultado
 
 
+def profundidad_extendida(profundidad: np.ndarray, mascara: np.ndarray) -> np.ndarray:
+    """Profundidad del sujeto prolongada hacia fuera de su silueta.
+
+    El parallax lee la profundidad en el píxel de destino. Si fuera del sujeto
+    se leyera la del fondo, las partes finas (bastones, antenas, piernas) se
+    adelgazarían o desaparecerían al moverse; con la del sujeto se mueven
+    enteras.
+    """
+    dentro = mascara > 0.5
+    if not dentro.any() or dentro.all():
+        return profundidad
+    return rellenar(profundidad, ~dentro)
+
+
 def animar_parallax(ctx: Contexto, opciones: dict) -> tuple[list[np.ndarray], int]:
     fps = int(opciones.get("fps", 24))
     duracion = float(opciones.get("duracion_s", 4.0))
@@ -126,11 +140,12 @@ def animar_parallax(ctx: Contexto, opciones: dict) -> tuple[list[np.ndarray], in
     hueco = _desenfoque_caja(hueco.astype(np.float32), 3) > 0.01  # margen para el halo
     fondo = rellenar(imagen, hueco)
     prof_fondo = rellenar(prof, hueco)
+    prof_sujeto = profundidad_extendida(prof, mascara)
     fotogramas = []
     for i in range(n):
         dx, dy, zoom = _trayectoria(movimiento, i / n)
         xf, yf = _coordenadas(prof_fondo, dx, dy, zoom, intensidad)
-        xs, ys = _coordenadas(prof, dx, dy, zoom, intensidad)
+        xs, ys = _coordenadas(prof_sujeto, dx, dy, zoom, intensidad)
         capa_fondo = _muestrear_bilineal(fondo, xf, yf)
         capa_sujeto = _muestrear_bilineal(imagen, xs, ys)
         alfa = _muestrear_bilineal(mascara, xs, ys)[..., None]

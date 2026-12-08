@@ -119,20 +119,26 @@ class Esqueleto:
     partes: dict[str, np.ndarray] = field(default_factory=dict, repr=False)
 
 
-def partes_por_proporciones(mascara: np.ndarray) -> Esqueleto | None:
+def partes_por_proporciones(mascara: np.ndarray, imagen: np.ndarray | None = None) -> Esqueleto | None:
     """Divide una silueta humanoide (de frente, de espalda o de lado) en partes.
 
     Pasos, todos sobre el perfil de anchos de la silueta:
 
-    1. **Cuello**: la fila más estrecha entre el 8 % y el 30 % de la altura.
-       Lo que queda encima es la cabeza.
+    1. **Cuello**: entre el 8 % y el 35 % de la altura, la fila más estrecha
+       comparada con lo más ancho que tiene encima (así una punta de sombrero
+       o una antena no cuentan). Lo que queda encima es la cabeza.
     2. **Entrepierna**: la primera fila, por debajo del 40 %, en la que la
        columna central queda vacía (hueco entre las piernas). Si no la hay
        (falda, vista lateral) se usa la proporción típica del 52 %.
     3. **Tronco**: entre cuello y entrepierna, el tramo continuo que contiene
-       el centro y cuyo ancho no supera al de la cadera. Lo que sobresale a los
-       lados son los brazos.
+       el centro y cuyo ancho no supera al de la cadera (ni el 30 % de la
+       altura, por si hay capa o falda). Lo que sobresale son los brazos.
     4. **Piernas** bajo la entrepierna, con el último 6 % como pies.
+
+    Si se pasa ``imagen`` y los brazos están pegados al cuerpo (la silueta no
+    los separa), busca en cada fila del tronco la primera línea vertical de
+    contraste a cada lado del centro, que suele ser el contorno entre brazo y
+    tronco. Solo se usa si la mayoría de las filas coinciden.
 
     Devuelve ``None`` si la máscara está vacía.
     """
@@ -149,10 +155,14 @@ def partes_por_proporciones(mascara: np.ndarray) -> Esqueleto | None:
     def fila(fraccion: float) -> int:
         return int(round(y0 + fraccion * alto_fig))
 
-    # 1. Cuello: mínimo del ancho suavizado entre el 8 % y el 30 % de la altura.
+    # 1. Cuello: entre el 8 % y el 35 % de la altura, la fila más estrecha en
+    #    proporción a lo más ancho que tiene encima (la cabeza). Así no se
+    #    confunde con la punta de un sombrero, una antena o un penacho, que
+    #    son estrechos pero no tienen nada más ancho encima.
     anchos_s = np.convolve(anchos, np.ones(3) / 3, mode="same")
-    a, b = fila(0.08), max(fila(0.30), fila(0.08) + 1)
-    y_cuello = a + int(np.argmin(anchos_s[a:b]))
+    a, b = fila(0.08), max(fila(0.35), fila(0.08) + 1)
+    maximo_encima = np.maximum.accumulate(anchos_s[y0:b])[a - y0:]
+    y_cuello = a + int(np.argmin(anchos_s[a:b] / np.maximum(maximo_encima, 1)))
 
     # 2. Entrepierna: la columna central se vacía.
     banda = max(1, int(round(dentro.shape[1] * 0.01)))
@@ -178,7 +188,14 @@ def partes_por_proporciones(mascara: np.ndarray) -> Esqueleto | None:
     else:
         mitad = 0.18 * alto_fig
         izq, der = cx - mitad, cx + mitad
-    margen = 0.03 * alto_fig
+    # Una capa, una falda o un vestido ensanchan la cadera y se comerían los
+    # brazos: el tronco no pasa del 30 % de la altura de la figura.
+    mitad_max = 0.15 * alto_fig
+    izq, der = max(izq, cx - mitad_max), min(der, cx + mitad_max)
+    margen = 0.015 * alto_fig
+    if imagen is not None:
+        y_a = int(y_cuello + 0.25 * (y_entre - y_cuello))
+        izq, der = _bordes_del_tronco(imagen, dentro, cx, y_a, y_entre, alto_fig, izq, der)
     tronco_x = (izq - margen, der + margen)
 
     columnas = np.arange(dentro.shape[1])[None, :]
@@ -196,6 +213,9 @@ def partes_por_proporciones(mascara: np.ndarray) -> Esqueleto | None:
 
     # Hombros: el borde del tronco a la altura del 20 % del tramo cuello-entrepierna.
     y_hombro = y_cuello + 0.2 * (y_entre - y_cuello)
+    i_h, d_h = tramo_central(int(y_hombro))
+    if d_h > i_h:
+        izq, der = max(izq, float(i_h)), min(der, float(d_h))
     return Esqueleto(
         cuello=(cx, float(y_cuello)),
         hombro_izq=(float(izq), y_hombro),
@@ -206,6 +226,37 @@ def partes_por_proporciones(mascara: np.ndarray) -> Esqueleto | None:
         partes={"cabeza": cabeza, "torso": torso, "brazos": brazos,
                 "piernas": piernas, "pies": pies},
     )
+
+
+def _bordes_del_tronco(imagen: np.ndarray, dentro: np.ndarray, cx: float, y_a: int, y_b: int,
+                       alto_fig: float, izq: float, der: float,
+                       umbral: float = 24.0, acuerdo: float = 0.6) -> tuple[float, float]:
+    """Estrecha el tronco hasta el contorno interior entre brazo y cuerpo, si lo hay."""
+    if y_b - y_a < 4:
+        return izq, der
+    luz = imagen[y_a:y_b, :, :3].astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)
+    borde = np.abs(np.diff(luz, axis=1))                   # contraste horizontal
+    borde *= dentro[y_a:y_b, 1:] & dentro[y_a:y_b, :-1]    # solo dentro de la silueta
+    minimo = int(cx + 0.06 * alto_fig)
+    tol = 0.02 * alto_fig
+    resultado = [izq, der]
+    for lado, limite in ((-1, izq), (1, der)):
+        if lado < 0:
+            cols = np.arange(int(cx - 0.06 * alto_fig), int(limite), -1)
+        else:
+            cols = np.arange(minimo, int(limite))
+        cols = cols[(cols >= 0) & (cols < borde.shape[1])]
+        if len(cols) == 0:
+            continue
+        fuertes = borde[:, cols] > umbral
+        tiene = fuertes.any(axis=1)
+        if tiene.mean() < acuerdo:
+            continue
+        primeras = cols[np.argmax(fuertes[tiene], axis=1)].astype(np.float32)
+        mediana = float(np.median(primeras))
+        if np.mean(np.abs(primeras - mediana) <= tol) * tiene.mean() >= acuerdo:
+            resultado[0 if lado < 0 else 1] = mediana + (1 if lado < 0 else 0)
+    return resultado[0], resultado[1]
 
 
 # ---------------------------------------------------------------- texturas
