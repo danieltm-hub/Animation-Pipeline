@@ -42,12 +42,17 @@ video = [
     "imageio>=2.34",
     "imageio-ffmpeg>=0.5",
 ]
+# Interfaz visual en el navegador (animation-pipeline-gui).
+gui = [
+    "gradio>=6.0,<7",
+]
 dev = [
     "pytest>=8.0",
 ]
 
 [project.scripts]
 animation-pipeline = "animation_pipeline.cli:main"
+animation-pipeline-gui = "animation_pipeline.gui:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

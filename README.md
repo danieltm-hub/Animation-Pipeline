@@ -239,7 +239,7 @@ cd Animation-Pipeline
 python -m venv .venv
 source .venv/bin/activate          # En Windows: .venv\Scripts\activate
 
-pip install -e ".[ia,da3,difusion,video]"    # Todos los niveles (recomendado)
+pip install -e ".[ia,da3,difusion,video,gui]"    # Todos los niveles e interfaz (recomendado)
 # pip install -e .                      # Mínimo: solo el perfil sin_ia y salida GIF
 ```
 
@@ -333,6 +333,61 @@ ctx = Pipeline(config, animar=False).ejecutar(texto="a robot gardener")
 print(ctx.texturas["atlas"])
 ```
 
+## Interfaz visual
+
+```bash
+pip install -e ".[gui]"            # Gradio
+animation-pipeline-gui             # abre http://127.0.0.1:7860 en el navegador
+animation-pipeline-gui --perfil sin_ia --abrir
+```
+
+Todo corre en local; por defecto solo se puede abrir desde el propio equipo.
+
+- **Panel lateral** (siempre visible): la entrada (imagen o texto), el estado
+  de cada etapa y los botones *Ejecutar todo* y *Sin animación*. Debajo, el
+  registro de mensajes del pipeline.
+- **Resumen**: todos los resultados actuales juntos: imagen, profundidad,
+  máscara, vistas, texturas, animación y archivo exportado.
+- **Configuración**: perfil (ligero, medio, alto, sin_ia), modelos y todas las
+  opciones de cada etapa, con la ayuda y los valores válidos que se indican en
+  `config/default.yaml`. Los cambios se aplican al momento. *Guardar como
+  perfil* escribe un YAML que también sirve para la línea de comandos.
+- **Una pestaña por etapa**:
+  - *Ejecutar solo esta etapa* usa lo que ya produjeron las anteriores; no
+    repite nada más. Sirve, por ejemplo, para probar varios movimientos de
+    animación sin volver a calcular la profundidad.
+  - *Ejecutar hasta aquí* ejecuta antes las etapas anteriores que estén
+    pendientes o desactualizadas.
+  - En Carga, Profundidad y Segmentación, *Usar un resultado propio* sustituye
+    el resultado por una imagen tuya (p. ej. un mapa de profundidad hecho a
+    mano) y el resto del pipeline sigue desde ahí.
+
+- **Apariencia** (al final del panel lateral): tema de colores (Gradio, Suave,
+  Océano, Cítrico, Brasa, Cristal, Neón, Origen, Base, Monocromo) y modo
+  claro, oscuro o el del sistema. Se cambia al momento y el navegador lo
+  recuerda. `--tema Océano` fija el tema inicial. Para añadir un tema propio,
+  añádelo a `TEMAS` en `gui/temas.py`.
+
+Estados de las etapas: ○ pendiente, ✓ hecho, ↻ desactualizado (cambió una
+etapa anterior o sus opciones), ✎ resultado propio, ✗ error.
+
+Las etapas que cargan modelos se ejecutan de una en una, aunque se pulse en
+varias pestañas, para no llenar la VRAM.
+
+Desde Python, la misma ejecución por etapas está en `Sesion`:
+
+```python
+from animation_pipeline import Sesion, cargar_config
+
+s = Sesion(cargar_config("ligero"))
+s.nueva_entrada("foto.jpg")
+s.ejecutar_hasta("profundidad")
+s.ejecutar_etapa("animacion")          # sin segmentación
+s.cambiar_config(s.config.con_cambios({"animacion": {"movimiento": "zoom"}}))
+s.ejecutar_etapa("animacion")          # solo repite la animación
+print(s.estado("exportacion"))         # "pendiente"
+```
+
 ## Configuración
 
 Todo se define en [`config/default.yaml`](config/default.yaml). La sección
@@ -379,8 +434,21 @@ src/animation_pipeline/
 ├── config.py                     Lectura del YAML y fusión de perfiles
 ├── dispositivo.py                Detección de CPU / CUDA / MPS
 ├── pipeline.py                   Orquestador de etapas
+├── sesion.py                     Ejecución por etapas con resultados guardados
 ├── procedural.py                 Algoritmos sin IA: inflado, partes, normales, bordes, color
+├── gui/                          Interfaz visual (Gradio)
+│   ├── app.py                    Monta las piezas y lanza el servidor
+│   ├── acciones.py               Lo que hace cada botón (sin Gradio, se prueba con pytest)
+│   ├── estado.py                 Estado por pestaña del navegador y conversión de resultados
+│   ├── esquema.py                Ayuda y opciones de cada clave, leídas de los comentarios del YAML
+│   ├── componentes.py            Cómo se muestra cada campo y refresco de todas las vistas
+│   ├── panel_lateral.py          Entrada, estados y ejecución completa
+│   ├── temas.py                  Selector de tema y modo claro/oscuro
+│   ├── pestana_resumen.py        Todos los resultados
+│   ├── pestana_etapas.py         Una pestaña por etapa, generada desde ETAPAS
+│   └── pestana_configuracion.py  Formulario generado desde la configuración
 └── stages/
+    ├── __init__.py               Registro ETAPAS: orden, nombre y sección de cada etapa
     ├── base.py                   Contexto compartido y clase Etapa
     ├── _difusores.py                Carga común de modelos de diffusers (GGUF, descarga a CPU)
     ├── generacion.py             0. Texto → imagen con Z-Image Turbo
@@ -416,7 +484,25 @@ Luego usa `backend: mi-modelo` en un perfil. La segmentación funciona igual.
 
 ### Añadir o cambiar etapas
 
-`Pipeline` acepta una lista de etapas propia. Cada etapa hereda de `Etapa` y
+Las etapas están registradas en `ETAPAS` (`stages/__init__.py`). La línea de
+comandos, la `Sesion` y la interfaz se construyen desde ese registro: una
+etapa añadida ahí tiene su pestaña y su sección en *Configuración* sin tocar
+la interfaz.
+
+```python
+DefinicionEtapa(
+    "inpainting", "Relleno de fondo", MiEtapaDeInpainting, "inpainting",
+    produce=("imagen",), descripcion="Rellena el fondo con LaMa."),
+```
+
+Si la etapa usa una sección nueva del YAML (aquí `inpainting`), añade también
+ese campo a `PipelineConfig` en `config.py` y a `cargar_config`.
+
+Una opción nueva en `config/default.yaml` aparece sola en *Configuración*. Si
+su comentario lista valores separados por `|` (`# lama | simple`), se muestra
+como un desplegable.
+
+`Pipeline` también acepta una lista de etapas propia. Cada etapa hereda de `Etapa` y
 lee o escribe campos del `Contexto`:
 
 ```python

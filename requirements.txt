@@ -1,4 +1,4 @@
-# Equivale a: pip install -e ".[ia,da3,difusion,video]"
+# Equivale a: pip install -e ".[ia,da3,difusion,video,gui]"
 # Para instalar solo una parte, usa los extras de pyproject.toml.
 
 # Núcleo
@@ -27,3 +27,6 @@ ftfy
 # Exportar a MP4
 imageio>=2.34
 imageio-ffmpeg>=0.5
+
+# Interfaz visual
+gradio>=6.0,<7
